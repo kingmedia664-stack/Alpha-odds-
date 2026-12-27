@@ -1,0 +1,6 @@
+{
+  "name": "Touchline",
+  "description": "Predict exact football match scores across top European leagues, earn matchday points, and climb the live community leaderboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

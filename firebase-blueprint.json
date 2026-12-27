@@ -1,0 +1,1138 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private account record containing authenticated user email and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Player display name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Verified account email address (PII, owner/admin only)."
+        },
+        "favoriteClub": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional favorite football club."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public, non-PII standing record for a football predictor.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Public predictor name."
+        },
+        "favoriteClub": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional favorite football club."
+        },
+        "totalPoints": {
+          "type": "integer",
+          "description": "Cumulative settled points (0..10000)."
+        },
+        "exactScores": {
+          "type": "integer",
+          "description": "Count of exact score predictions (0..1000)."
+        },
+        "correctOutcomes": {
+          "type": "integer",
+          "description": "Count of correct match outcome predictions (0..1000)."
+        },
+        "predictionsCount": {
+          "type": "integer",
+          "description": "Total predictions submitted by the player (0..1000)."
+        },
+        "currentStreak": {
+          "type": "integer",
+          "description": "Current consecutive correct match predictions (0..1000), updated by admin settlement."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "totalPoints",
+        "exactScores",
+        "correctOutcomes",
+        "predictionsCount",
+        "updatedAt"
+      ]
+    },
+    "Fixture": {
+      "title": "Fixture",
+      "description": "Official football match fixture managed by the site admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Fixture identifier matching the document ID."
+        },
+        "matchday": {
+          "type": "integer",
+          "description": "Matchday round number (1..38)."
+        },
+        "competition": {
+          "type": "string",
+          "enum": [
+            "Premier League",
+            "La Liga",
+            "Serie A",
+            "Bundesliga",
+            "Champions League"
+          ],
+          "maxLength": 30,
+          "description": "Football competition name."
+        },
+        "homeTeam": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "Home club full name."
+        },
+        "homeShort": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 4,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Home club abbreviation."
+        },
+        "homeColor": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "maxLength": 7,
+          "description": "Home club primary hex color."
+        },
+        "awayTeam": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "Away club full name."
+        },
+        "awayShort": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 4,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Away club abbreviation."
+        },
+        "awayColor": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "maxLength": 7,
+          "description": "Away club primary hex color."
+        },
+        "homeForm": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[WDL]*$",
+          "description": "Recent five match results string."
+        },
+        "awayForm": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[WDL]*$",
+          "description": "Recent five match results string."
+        },
+        "stadium": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Match venue name."
+        },
+        "kickoffAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 32,
+          "description": "ISO kickoff timestamp string."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["scheduled", "live", "finished"],
+          "maxLength": 16,
+          "description": "Match lifecycle status."
+        },
+        "homeScore": {
+          "type": "integer",
+          "description": "Final or current home team score (0..20)."
+        },
+        "awayScore": {
+          "type": "integer",
+          "description": "Final or current away team score (0..20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "matchday",
+        "competition",
+        "homeTeam",
+        "homeShort",
+        "homeColor",
+        "awayTeam",
+        "awayShort",
+        "awayColor",
+        "homeForm",
+        "awayForm",
+        "stadium",
+        "kickoffAt",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Prediction": {
+      "title": "Prediction",
+      "description": "Authenticated user's score prediction for a specific fixture.",
+      "type": "object",
+      "properties": {
+        "fixtureId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenced fixture document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who submitted this prediction."
+        },
+        "homeGoals": {
+          "type": "integer",
+          "description": "Predicted home goals (0..20)."
+        },
+        "awayGoals": {
+          "type": "integer",
+          "description": "Predicted away goals (0..20)."
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "maxLength": 10,
+          "description": "Player confidence rating."
+        },
+        "pointsAwarded": {
+          "type": "integer",
+          "description": "Points awarded after match settlement (0..5)."
+        },
+        "resultType": {
+          "type": "string",
+          "enum": ["pending", "exact", "diff", "outcome", "miss"],
+          "maxLength": 12,
+          "description": "Outcome grading classification."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "fixtureId",
+        "ownerId",
+        "homeGoals",
+        "awayGoals",
+        "confidence",
+        "pointsAwarded",
+        "resultType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PayoutSettings": {
+      "title": "PayoutSettings",
+      "description": "Public Mobile Money and bank transfer instructions set by the admin to receive GHS payments.",
+      "type": "object",
+      "properties": {
+        "momoProvider": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Mobile Money network name."
+        },
+        "momoNumber": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Owner Mobile Money wallet number."
+        },
+        "accountName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Verified recipient account name."
+        },
+        "bankName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional bank name."
+        },
+        "bankAccount": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional bank account number."
+        },
+        "instructions": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional short note shown to buyers."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["momoProvider", "momoNumber", "accountName", "updatedAt"]
+    },
+    "Entitlement": {
+      "title": "Entitlement",
+      "description": "Active VIP/VVIP/VVVIP access pass granted exclusively by the admin after verifying payment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["starter", "vip", "vvip", "vvvip"],
+          "maxLength": 10,
+          "description": "Active subscription tier."
+        },
+        "amountGhs": {
+          "type": "integer",
+          "description": "Amount paid in Ghana Cedis (50, 300, 500, or 1000)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "expired", "revoked"],
+          "maxLength": 12,
+          "description": "Entitlement status."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["manual_momo", "paystack"],
+          "maxLength": 16,
+          "description": "Payment verification source."
+        },
+        "paymentReference": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Associated payment transaction reference."
+        },
+        "creditsTotal": {
+          "type": "integer",
+          "description": "Analysis credits included in plan (0..10000)."
+        },
+        "expiresAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 32,
+          "description": "ISO expiration timestamp."
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Admin email or verification system identifier."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "tier",
+        "amountGhs",
+        "status",
+        "source",
+        "paymentReference",
+        "creditsTotal",
+        "expiresAt",
+        "approvedBy",
+        "updatedAt"
+      ]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "User payment submission awaiting admin verification for GHS tier access.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document identifier."
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the buyer."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Buyer display name."
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["starter", "vip", "vvip", "vvvip"],
+          "maxLength": 10,
+          "description": "Requested plan tier."
+        },
+        "amountGhs": {
+          "type": "integer",
+          "description": "Expected GHS price (50, 300, 500, or 1000)."
+        },
+        "method": {
+          "type": "string",
+          "enum": ["momo", "bank", "paystack"],
+          "maxLength": 12,
+          "description": "Payment channel."
+        },
+        "senderPhone": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Optional Mobile Money sender phone number."
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Transaction ID or transfer reference."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "maxLength": 12,
+          "description": "Review state."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 180,
+          "description": "Optional admin review note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "ownerName",
+        "tier",
+        "amountGhs",
+        "method",
+        "reference",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiTrackRecord": {
+      "title": "AiTrackRecord",
+      "description": "Public verified AI score prediction record graded once the match finishes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["pick_of_the_day", "performance", "odds_image"],
+          "maxLength": 24
+        },
+        "competition": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "homeTeam": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "awayTeam": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "predictedHome": {
+          "type": "integer"
+        },
+        "predictedAway": {
+          "type": "integer"
+        },
+        "actualHome": {
+          "type": "integer"
+        },
+        "actualAway": {
+          "type": "integer"
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["Low", "Medium", "High"],
+          "maxLength": 12
+        },
+        "recommendedPick": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "kickoffAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "graded"],
+          "maxLength": 12
+        },
+        "resultType": {
+          "type": "string",
+          "enum": ["pending", "exact", "diff", "outcome", "miss"],
+          "maxLength": 12
+        },
+        "points": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "competition",
+        "homeTeam",
+        "awayTeam",
+        "predictedHome",
+        "predictedAway",
+        "confidence",
+        "recommendedPick",
+        "kickoffAt",
+        "status",
+        "resultType",
+        "points",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiHistory": {
+      "title": "AiHistory",
+      "description": "Private saved AI prediction slip belonging to an authenticated member.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["performance", "odds"],
+          "maxLength": 16
+        },
+        "competition": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "homeTeam": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "awayTeam": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "predictedHome": {
+          "type": "integer"
+        },
+        "predictedAway": {
+          "type": "integer"
+        },
+        "confidence": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "recommendedPick": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 360
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "kind",
+        "homeTeam",
+        "awayTeam",
+        "predictedHome",
+        "predictedAway",
+        "confidence",
+        "recommendedPick",
+        "summary",
+        "createdAt"
+      ]
+    },
+    "LiveStream": {
+      "title": "LiveStream",
+      "description": "Authorized live or upcoming football stream managed exclusively by the site admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document identifier."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Display title for the match stream."
+        },
+        "competition": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48,
+          "description": "Competition or broadcaster label."
+        },
+        "homeTeam": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Optional home team name for auto-linking to Live Scores."
+        },
+        "awayTeam": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Optional away team name for auto-linking to Live Scores."
+        },
+        "streamUrl": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 500,
+          "pattern": "^https://[^\\s]+$",
+          "description": "HTTPS-only authorized stream URL (YouTube Live, Twitch, Vimeo, HLS .m3u8, MP4, or official embed)."
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["youtube", "twitch", "vimeo", "hls", "mp4", "embed"],
+          "maxLength": 16,
+          "description": "Detected stream player provider."
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional HTTPS preview image URL."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["live", "upcoming", "ended"],
+          "maxLength": 16,
+          "description": "Stream broadcast lifecycle state."
+        },
+        "kickoffAt": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Optional ISO kickoff time string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "competition",
+        "streamUrl",
+        "provider",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MiniLeague": {
+      "title": "MiniLeague",
+      "description": "Private friend mini-league keyed by its unique uppercase invite code.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "League ID matching the invite code."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "Display name for the private mini-league."
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Shareable uppercase invite code."
+        },
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who created the league."
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Public display name of the creator."
+        },
+        "memberIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "maxItems": 50,
+          "description": "UIDs of players who joined this private league."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "inviteCode",
+        "creatorId",
+        "creatorName",
+        "memberIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Immutable VIP invite code owned by a single verified user.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Unique uppercase referral code matching the document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who owns this invite link."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Public display name shown on the invite greeting."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["code", "ownerId", "ownerName", "createdAt"]
+    },
+    "ReferralClaim": {
+      "title": "ReferralClaim",
+      "description": "Immutable proof that a unique friend joined using a referral code (keyed by refereeUid).",
+      "type": "object",
+      "properties": {
+        "refereeUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the friend who joined (matches document ID)."
+        },
+        "refereeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name of the friend who joined."
+        },
+        "referrerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the friend who earned 1 free AI credit."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Referral code that was redeemed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["refereeUid", "refereeName", "referrerId", "code", "createdAt"]
+    },
+    "CrowdStats": {
+      "title": "CrowdStats",
+      "description": "Public non-PII aggregate of community Home/Draw/Away prediction counts for a fixture.",
+      "type": "object",
+      "properties": {
+        "fixtureId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Fixture identifier matching the document ID."
+        },
+        "homeVotes": {
+          "type": "integer",
+          "description": "Count of home win predictions (0..100000)."
+        },
+        "drawVotes": {
+          "type": "integer",
+          "description": "Count of draw predictions (0..100000)."
+        },
+        "awayVotes": {
+          "type": "integer",
+          "description": "Count of away win predictions (0..100000)."
+        },
+        "totalVotes": {
+          "type": "integer",
+          "description": "Sum of homeVotes + drawVotes + awayVotes."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["fixtureId", "homeVotes", "drawVotes", "awayVotes", "totalVotes", "updatedAt"]
+    },
+    "AnnouncementSettings": {
+      "title": "AnnouncementSettings",
+      "description": "Public matchday announcement banner editable only by the site admin.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the announcement banner is visible to visitors."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional short bold headline."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Main announcement text."
+        },
+        "ctaLabel": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Optional action link label."
+        },
+        "ctaHref": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional safe anchor (#section) or HTTPS URL."
+        },
+        "tone": {
+          "type": "string",
+          "enum": ["emerald", "amber", "slate"],
+          "maxLength": 12,
+          "description": "Visual banner tone."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["enabled", "title", "message", "tone", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User-escalated support inquiry created from the AI Support Chat for admin review and reply.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Ticket document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the user requesting support."
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Display name of the requester."
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Short summary of the issue."
+        },
+        "transcript": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Compact transcript or user message sent from Support Chat."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "answered", "closed"],
+          "maxLength": 12,
+          "description": "Ticket workflow status."
+        },
+        "adminReply": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional admin reply visible to the ticket owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["id", "ownerId", "ownerName", "subject", "transcript", "status", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "In-app notification sent strictly by admin for payment approvals/rejections or support replies.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Notification document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Recipient Firebase Auth UID."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["payment_approved", "payment_rejected", "support_reply", "system"],
+          "maxLength": 24,
+          "description": "Notification category."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Short notification headline."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 360,
+          "description": "Clear plain-language notification body."
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the recipient has read this notification."
+        },
+        "linkHref": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional in-app anchor link such as #plans or #ai-lab."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["id", "ownerId", "kind", "title", "message", "read", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account documents containing email PII."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public, non-PII community leaderboard entries."
+    },
+    "/fixtures/{fixtureId}": {
+      "schema": { "$ref": "#/entities/Fixture" },
+      "description": "Official football match schedule and settled scores."
+    },
+    "/predictions/{predictionId}": {
+      "schema": { "$ref": "#/entities/Prediction" },
+      "description": "User score predictions keyed deterministically as {fixtureId}_{userId}."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PayoutSettings" },
+      "description": "Public settings documents (payout and announcement) edited only by admin."
+    },
+    "/entitlements/{userId}": {
+      "schema": { "$ref": "#/entities/Entitlement" },
+      "description": "Paid VIP/VVIP/VVVIP access entitlements written only by admin."
+    },
+    "/paymentRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "Submitted MoMo/Bank/Paystack payment records verified by admin."
+    },
+    "/aiTrackRecord/{recordId}": {
+      "schema": { "$ref": "#/entities/AiTrackRecord" },
+      "description": "Publicly readable AI score predictions and graded accuracy records."
+    },
+    "/aiHistory/{itemId}": {
+      "schema": { "$ref": "#/entities/AiHistory" },
+      "description": "Private member history of generated AI prediction slips."
+    },
+    "/liveStreams/{streamId}": {
+      "schema": { "$ref": "#/entities/LiveStream" },
+      "description": "Publicly readable authorized live and upcoming football streams published by the admin."
+    },
+    "/miniLeagues/{leagueId}": {
+      "schema": { "$ref": "#/entities/MiniLeague" },
+      "description": "Private friend mini-leagues keyed by uppercase invite code; readable by signed-in members (or direct lookup by invite code)."
+    },
+    "/referrals/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Immutable VIP invite codes owned by individual verified users."
+    },
+    "/referralClaims/{refereeUid}": {
+      "schema": { "$ref": "#/entities/ReferralClaim" },
+      "description": "One-time immutable referral reward claims keyed by the joining friend's UID."
+    },
+    "/crowdStats/{fixtureId}": {
+      "schema": { "$ref": "#/entities/CrowdStats" },
+      "description": "Public aggregate Home/Draw/Away prediction counts per fixture without exposing individual picks."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Escalated support tickets readable by owner and admin, answered by admin."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Admin-authored in-app notifications delivered to individual users in real time."
+    }
+  }
+}

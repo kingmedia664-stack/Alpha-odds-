@@ -1,0 +1,876 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'kingmedia664@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShortId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'favoriteClub', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && isOptionalString(data, 'favoriteClub', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'totalPoints', 'exactScores',
+          'correctOutcomes', 'predictionsCount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'favoriteClub', 'totalPoints', 'exactScores',
+          'correctOutcomes', 'predictionsCount', 'currentStreak', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && isOptionalString(data, 'favoriteClub', 40)
+        && data.totalPoints is int && data.totalPoints >= 0 && data.totalPoints <= 10000
+        && data.exactScores is int && data.exactScores >= 0 && data.exactScores <= 1000
+        && data.correctOutcomes is int && data.correctOutcomes >= 0 && data.correctOutcomes <= 1000
+        && data.predictionsCount is int && data.predictionsCount >= 0 && data.predictionsCount <= 1000
+        && (!('currentStreak' in data) || (data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 1000))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFixture(data) {
+      return data.keys().hasAll([
+          'id', 'matchday', 'competition', 'homeTeam', 'homeShort', 'homeColor',
+          'awayTeam', 'awayShort', 'awayColor', 'homeForm', 'awayForm',
+          'stadium', 'kickoffAt', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'matchday', 'competition', 'homeTeam', 'homeShort', 'homeColor',
+          'awayTeam', 'awayShort', 'awayColor', 'homeForm', 'awayForm',
+          'stadium', 'kickoffAt', 'status', 'homeScore', 'awayScore',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidShortId(data.id)
+        && data.matchday is int && data.matchday >= 1 && data.matchday <= 38
+        && data.competition is string
+        && data.competition in ['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Champions League']
+        && data.competition.size() <= 30
+        && data.homeTeam is string && data.homeTeam.size() >= 2 && data.homeTeam.size() <= 40
+        && data.homeShort is string && data.homeShort.size() >= 2 && data.homeShort.size() <= 4
+        && data.homeShort.matches('^[A-Z0-9]+$')
+        && data.homeColor is string && data.homeColor.size() == 7 && data.homeColor.matches('^#[0-9A-Fa-f]{6}$')
+        && data.awayTeam is string && data.awayTeam.size() >= 2 && data.awayTeam.size() <= 40
+        && data.awayShort is string && data.awayShort.size() >= 2 && data.awayShort.size() <= 4
+        && data.awayShort.matches('^[A-Z0-9]+$')
+        && data.awayColor is string && data.awayColor.size() == 7 && data.awayColor.matches('^#[0-9A-Fa-f]{6}$')
+        && data.homeForm is string && data.homeForm.size() <= 12 && data.homeForm.matches('^[WDL]*$')
+        && data.awayForm is string && data.awayForm.size() <= 12 && data.awayForm.matches('^[WDL]*$')
+        && data.stadium is string && data.stadium.size() >= 2 && data.stadium.size() <= 60
+        && data.kickoffAt is string && data.kickoffAt.size() >= 10 && data.kickoffAt.size() <= 32
+        && data.status is string && data.status in ['scheduled', 'live', 'finished'] && data.status.size() <= 16
+        && (!('homeScore' in data) || (data.homeScore is int && data.homeScore >= 0 && data.homeScore <= 20))
+        && (!('awayScore' in data) || (data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 20))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiTrackRecord(data) {
+      return data.keys().hasAll([
+          'id', 'source', 'competition', 'homeTeam', 'awayTeam',
+          'predictedHome', 'predictedAway', 'confidence', 'recommendedPick',
+          'kickoffAt', 'status', 'resultType', 'points', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'source', 'competition', 'homeTeam', 'awayTeam',
+          'predictedHome', 'predictedAway', 'actualHome', 'actualAway',
+          'confidence', 'recommendedPick', 'kickoffAt', 'status', 'resultType',
+          'points', 'createdAt', 'updatedAt'
+        ])
+        && isValidShortId(data.id)
+        && data.source is string && data.source in ['pick_of_the_day', 'performance', 'odds_image']
+        && data.competition is string && data.competition.size() >= 2 && data.competition.size() <= 48
+        && data.homeTeam is string && data.homeTeam.size() >= 2 && data.homeTeam.size() <= 48
+        && data.awayTeam is string && data.awayTeam.size() >= 2 && data.awayTeam.size() <= 48
+        && data.predictedHome is int && data.predictedHome >= 0 && data.predictedHome <= 20
+        && data.predictedAway is int && data.predictedAway >= 0 && data.predictedAway <= 20
+        && (!('actualHome' in data) || (data.actualHome is int && data.actualHome >= 0 && data.actualHome <= 20))
+        && (!('actualAway' in data) || (data.actualAway is int && data.actualAway >= 0 && data.actualAway <= 20))
+        && data.confidence is string && data.confidence in ['Low', 'Medium', 'High']
+        && data.recommendedPick is string && data.recommendedPick.size() >= 2 && data.recommendedPick.size() <= 80
+        && data.kickoffAt is string && data.kickoffAt.size() >= 10 && data.kickoffAt.size() <= 32
+        && data.status is string && data.status in ['pending', 'graded']
+        && data.resultType is string && data.resultType in ['pending', 'exact', 'diff', 'outcome', 'miss']
+        && data.points is int && data.points >= 0 && data.points <= 5
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiHistory(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'kind', 'homeTeam', 'awayTeam',
+          'predictedHome', 'predictedAway', 'confidence', 'recommendedPick',
+          'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'kind', 'competition', 'homeTeam', 'awayTeam',
+          'predictedHome', 'predictedAway', 'confidence', 'recommendedPick',
+          'summary', 'createdAt'
+        ])
+        && isValidShortId(data.id)
+        && isValidId(data.ownerId)
+        && data.kind is string && data.kind in ['performance', 'odds']
+        && isOptionalString(data, 'competition', 48)
+        && data.homeTeam is string && data.homeTeam.size() >= 2 && data.homeTeam.size() <= 48
+        && data.awayTeam is string && data.awayTeam.size() >= 2 && data.awayTeam.size() <= 48
+        && data.predictedHome is int && data.predictedHome >= 0 && data.predictedHome <= 20
+        && data.predictedAway is int && data.predictedAway >= 0 && data.predictedAway <= 20
+        && data.confidence is string && data.confidence.size() >= 1 && data.confidence.size() <= 16
+        && data.recommendedPick is string && data.recommendedPick.size() >= 1 && data.recommendedPick.size() <= 80
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 360
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLiveStream(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'competition', 'streamUrl', 'provider',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'competition', 'homeTeam', 'awayTeam',
+          'streamUrl', 'provider', 'thumbnailUrl', 'status', 'kickoffAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidShortId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.competition is string && data.competition.size() >= 2 && data.competition.size() <= 48
+        && isOptionalString(data, 'homeTeam', 48)
+        && isOptionalString(data, 'awayTeam', 48)
+        && data.streamUrl is string && data.streamUrl.size() >= 10 && data.streamUrl.size() <= 500
+        && data.streamUrl.matches('^https://[^\\s]+$')
+        && data.provider is string && data.provider in ['youtube', 'twitch', 'vimeo', 'hls', 'mp4', 'embed']
+        && (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 500 && (data.thumbnailUrl == '' || data.thumbnailUrl.matches('^https://[^\\s]+$'))))
+        && data.status is string && data.status in ['live', 'upcoming', 'ended']
+        && isOptionalString(data, 'kickoffAt', 32)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrediction(data) {
+      return data.keys().hasAll([
+          'fixtureId', 'ownerId', 'homeGoals', 'awayGoals',
+          'confidence', 'pointsAwarded', 'resultType', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fixtureId', 'ownerId', 'homeGoals', 'awayGoals',
+          'confidence', 'pointsAwarded', 'resultType', 'createdAt', 'updatedAt'
+        ])
+        && isValidShortId(data.fixtureId)
+        && isValidId(data.ownerId)
+        && data.homeGoals is int && data.homeGoals >= 0 && data.homeGoals <= 20
+        && data.awayGoals is int && data.awayGoals >= 0 && data.awayGoals <= 20
+        && data.confidence is string && data.confidence in ['low', 'medium', 'high'] && data.confidence.size() <= 10
+        && data.pointsAwarded is int && data.pointsAwarded >= 0 && data.pointsAwarded <= 5
+        && data.resultType is string && data.resultType in ['pending', 'exact', 'diff', 'outcome', 'miss']
+        && data.resultType.size() <= 12
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayoutSettings(data) {
+      return data.keys().hasAll(['momoProvider', 'momoNumber', 'accountName', 'updatedAt'])
+        && data.keys().hasOnly([
+          'momoProvider', 'momoNumber', 'accountName', 'bankName',
+          'bankAccount', 'instructions', 'updatedAt'
+        ])
+        && data.momoProvider is string && data.momoProvider.size() <= 40
+        && data.momoNumber is string && data.momoNumber.size() <= 24
+        && data.accountName is string && data.accountName.size() <= 60
+        && isOptionalString(data, 'bankName', 60)
+        && isOptionalString(data, 'bankAccount', 40)
+        && isOptionalString(data, 'instructions', 240)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncementSettings(data) {
+      return data.keys().hasAll(['enabled', 'title', 'message', 'tone', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'title', 'message', 'ctaLabel', 'ctaHref', 'tone', 'updatedAt'])
+        && data.enabled is bool
+        && data.title is string && data.title.size() <= 60
+        && data.message is string && data.message.size() <= 200
+        && isOptionalString(data, 'ctaLabel', 32)
+        && (!('ctaHref' in data) || (
+          data.ctaHref is string
+          && data.ctaHref.size() <= 240
+          && (data.ctaHref == '' || data.ctaHref.matches('^#[a-zA-Z0-9_\\-]+$') || data.ctaHref.matches('^https://[^\\s]+$'))
+        ))
+        && data.tone is string && data.tone in ['emerald', 'amber', 'slate']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTierPrice(tier, amountGhs) {
+      return (tier == 'starter' && amountGhs == 50)
+        || (tier == 'vip' && amountGhs == 300)
+        || (tier == 'vvip' && amountGhs == 500)
+        || (tier == 'vvvip' && amountGhs == 1000);
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 10 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidMiniLeague(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'inviteCode', 'creatorId', 'creatorName',
+          'memberIds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'inviteCode', 'creatorId', 'creatorName',
+          'memberIds', 'createdAt', 'updatedAt'
+        ])
+        && isValidInviteCode(data.id)
+        && isValidInviteCode(data.inviteCode)
+        && data.id == data.inviteCode
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 40
+        && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 40
+        && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferralCode(data) {
+      return data.keys().hasAll(['code', 'ownerId', 'ownerName', 'createdAt'])
+        && data.keys().hasOnly(['code', 'ownerId', 'ownerName', 'createdAt'])
+        && isValidInviteCode(data.code)
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReferralClaim(data) {
+      return data.keys().hasAll(['refereeUid', 'refereeName', 'referrerId', 'code', 'createdAt'])
+        && data.keys().hasOnly(['refereeUid', 'refereeName', 'referrerId', 'code', 'createdAt'])
+        && isValidId(data.refereeUid)
+        && data.refereeName is string && data.refereeName.size() >= 1 && data.refereeName.size() <= 40
+        && isValidId(data.referrerId)
+        && isValidInviteCode(data.code)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCrowdStats(data) {
+      return data.keys().hasAll(['fixtureId', 'homeVotes', 'drawVotes', 'awayVotes', 'totalVotes', 'updatedAt'])
+        && data.keys().hasOnly(['fixtureId', 'homeVotes', 'drawVotes', 'awayVotes', 'totalVotes', 'updatedAt'])
+        && isValidShortId(data.fixtureId)
+        && data.homeVotes is int && data.homeVotes >= 0 && data.homeVotes <= 100000
+        && data.drawVotes is int && data.drawVotes >= 0 && data.drawVotes <= 100000
+        && data.awayVotes is int && data.awayVotes >= 0 && data.awayVotes <= 100000
+        && data.totalVotes is int && data.totalVotes >= 0 && data.totalVotes <= 300000
+        && data.totalVotes == data.homeVotes + data.drawVotes + data.awayVotes
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEntitlement(data) {
+      return data.keys().hasAll([
+          'uid', 'tier', 'amountGhs', 'status', 'source',
+          'paymentReference', 'creditsTotal', 'expiresAt', 'approvedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'tier', 'amountGhs', 'status', 'source',
+          'paymentReference', 'creditsTotal', 'expiresAt', 'approvedBy', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.tier is string && data.tier in ['starter', 'vip', 'vvip', 'vvvip'] && data.tier.size() <= 10
+        && data.amountGhs is int && isValidTierPrice(data.tier, data.amountGhs)
+        && data.status is string && data.status in ['active', 'expired', 'revoked'] && data.status.size() <= 12
+        && data.source is string && data.source in ['manual_momo', 'paystack'] && data.source.size() <= 16
+        && data.paymentReference is string && data.paymentReference.size() >= 2 && data.paymentReference.size() <= 120
+        && data.creditsTotal is int && data.creditsTotal >= 0 && data.creditsTotal <= 10000
+        && data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 32
+        && data.approvedBy is string && data.approvedBy.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRequest(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerName', 'tier', 'amountGhs',
+          'method', 'reference', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'tier', 'amountGhs',
+          'method', 'senderPhone', 'reference', 'status', 'adminNote',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidShortId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 40
+        && data.tier is string && data.tier in ['starter', 'vip', 'vvip', 'vvvip'] && data.tier.size() <= 10
+        && data.amountGhs is int && isValidTierPrice(data.tier, data.amountGhs)
+        && data.method is string && data.method in ['momo', 'bank', 'paystack'] && data.method.size() <= 12
+        && isOptionalString(data, 'senderPhone', 24)
+        && data.reference is string && data.reference.size() >= 3 && data.reference.size() <= 120
+        && data.status is string && data.status in ['pending', 'approved', 'rejected'] && data.status.size() <= 12
+        && isOptionalString(data, 'adminNote', 180)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- /users/{userId} (PII Isolated — Owner & Admin Only) ----
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == userId
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && (request.auth.uid == userId || isAdmin())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'favoriteClub', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // ---- /leaderboard/{userId} (Public Non-PII Standings) ----
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if resource.data.totalPoints >= 0;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidLeaderboardEntry(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == userId
+        && incoming().totalPoints == 0
+        && incoming().exactScores == 0
+        && incoming().correctOutcomes == 0
+        && incoming().predictionsCount >= 0 && incoming().predictionsCount <= 1
+        && (!('currentStreak' in incoming()) || incoming().currentStreak == 0)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          (
+            // Tier 1: Admin settles match points and standings
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'favoriteClub', 'totalPoints', 'exactScores',
+              'correctOutcomes', 'predictionsCount', 'currentStreak', 'updatedAt'
+            ])
+          )
+          || (
+            // Tier 2: Owner updates display metadata or increments prediction count by at most 1
+            request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'favoriteClub', 'predictionsCount', 'updatedAt'
+            ])
+            && incoming().totalPoints == existing().totalPoints
+            && incoming().exactScores == existing().exactScores
+            && incoming().correctOutcomes == existing().correctOutcomes
+            && incoming().predictionsCount >= existing().predictionsCount
+            && incoming().predictionsCount <= existing().predictionsCount + 1
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // ---- /fixtures/{fixtureId} (Public Read, Admin Write) ----
+    match /fixtures/{fixtureId} {
+      allow get: if isValidShortId(fixtureId);
+      allow list: if resource.data.matchday >= 1;
+
+      allow create: if isAdmin()
+        && isValidShortId(fixtureId)
+        && isValidFixture(incoming())
+        && incoming().id == fixtureId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidShortId(fixtureId)
+        && isValidFixture(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'homeScore', 'awayScore', 'kickoffAt',
+          'matchday', 'stadium', 'homeForm', 'awayForm', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidShortId(fixtureId);
+    }
+
+    // ---- /predictions/{predictionId} (Owner & Admin Only) ----
+    match /predictions/{predictionId} {
+      allow get: if isSignedIn() && isValidId(predictionId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(predictionId)
+        && isValidPrediction(incoming())
+        && incoming().ownerId == request.auth.uid
+        && predictionId == incoming().fixtureId + '_' + request.auth.uid
+        && incoming().pointsAwarded == 0
+        && incoming().resultType == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/fixtures/$(incoming().fixtureId))
+        && get(/databases/$(database)/documents/fixtures/$(incoming().fixtureId)).data.status == 'scheduled';
+
+      allow update: if isVerified()
+        && isValidId(predictionId)
+        && isValidPrediction(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().fixtureId == existing().fixtureId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            // Action: Admin settles prediction after fixture finishes
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['pointsAwarded', 'resultType', 'updatedAt'])
+            && exists(/databases/$(database)/documents/fixtures/$(existing().fixtureId))
+            && get(/databases/$(database)/documents/fixtures/$(existing().fixtureId)).data.status == 'finished'
+          )
+          || (
+            // Action: Player edits own prediction while match is scheduled
+            existing().ownerId == request.auth.uid
+            && existing().resultType == 'pending'
+            && incoming().pointsAwarded == 0
+            && incoming().resultType == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['homeGoals', 'awayGoals', 'confidence', 'updatedAt'])
+            && get(/databases/$(database)/documents/fixtures/$(existing().fixtureId)).data.status == 'scheduled'
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(predictionId)
+        && (
+          isAdmin()
+          || (
+            existing().ownerId == request.auth.uid
+            && existing().resultType == 'pending'
+            && get(/databases/$(database)/documents/fixtures/$(existing().fixtureId)).data.status == 'scheduled'
+          )
+        );
+    }
+
+    // ---- /settings/{settingId} (Public Payout & Announcement Settings, Admin Write Only) ----
+    match /settings/{settingId} {
+      allow get: if settingId in ['payout', 'announcement'];
+      allow list: if false;
+
+      allow create, update: if isAdmin()
+        && incoming().updatedAt == request.time
+        && (
+          (settingId == 'payout' && isValidPayoutSettings(incoming()))
+          || (settingId == 'announcement' && isValidAnnouncementSettings(incoming()))
+        );
+
+      allow delete: if isAdmin() && settingId in ['payout', 'announcement'];
+    }
+
+    // ---- /entitlements/{userId} (Owner/Admin Read, Admin Write Only) ----
+    match /entitlements/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidEntitlement(incoming())
+        && incoming().uid == userId
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(userId)
+        && isValidEntitlement(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'tier', 'amountGhs', 'status', 'source', 'paymentReference',
+          'creditsTotal', 'expiresAt', 'approvedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // ---- /paymentRequests/{requestId} (Owner Create Pending, Admin Approve/Reject) ----
+    match /paymentRequests/{requestId} {
+      allow get: if isSignedIn() && isValidShortId(requestId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidShortId(requestId)
+        && isValidPaymentRequest(incoming())
+        && incoming().id == requestId
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidShortId(requestId)
+        && isValidPaymentRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().tier == existing().tier
+        && incoming().amountGhs == existing().amountGhs
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidShortId(requestId);
+    }
+
+    // ---- /aiTrackRecord/{recordId} (Public Read, Admin Write) ----
+    match /aiTrackRecord/{recordId} {
+      allow get: if isValidShortId(recordId);
+      allow list: if resource.data.status in ['pending', 'graded'];
+
+      allow create: if isAdmin()
+        && isValidShortId(recordId)
+        && isValidAiTrackRecord(incoming())
+        && incoming().id == recordId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidShortId(recordId)
+        && isValidAiTrackRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'actualHome', 'actualAway', 'status', 'resultType', 'points', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidShortId(recordId);
+    }
+
+    // ---- /aiHistory/{itemId} (Owner Private Read/Create/Delete, Admin Read/Delete) ----
+    match /aiHistory/{itemId} {
+      allow get: if isSignedIn() && isValidShortId(itemId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidShortId(itemId)
+        && isValidAiHistory(incoming())
+        && incoming().id == itemId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn()
+        && isValidShortId(itemId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ---- /liveStreams/{streamId} (Public Read, Admin Write Only) ----
+    match /liveStreams/{streamId} {
+      allow get: if isValidShortId(streamId);
+      allow list: if resource.data.status in ['live', 'upcoming', 'ended'];
+
+      allow create: if isAdmin()
+        && isValidShortId(streamId)
+        && isValidLiveStream(incoming())
+        && incoming().id == streamId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidShortId(streamId)
+        && isValidLiveStream(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'competition', 'homeTeam', 'awayTeam',
+          'streamUrl', 'provider', 'thumbnailUrl', 'status', 'kickoffAt',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidShortId(streamId);
+    }
+
+    // ---- /miniLeagues/{leagueId} (Private Friend Mini-Leagues Keyed by Invite Code) ----
+    match /miniLeagues/{leagueId} {
+      // Signed-in users can fetch a league by its secret invite code to preview/join
+      allow get: if isSignedIn() && isValidInviteCode(leagueId);
+      // Listing is strictly scoped to leagues the user belongs to (or admin)
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds || isAdmin());
+
+      allow create: if isVerified()
+        && isValidInviteCode(leagueId)
+        && isValidMiniLeague(incoming())
+        && incoming().id == leagueId
+        && incoming().inviteCode == leagueId
+        && incoming().creatorId == request.auth.uid
+        && incoming().memberIds.size() == 1
+        && request.auth.uid in incoming().memberIds
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidInviteCode(leagueId)
+        && isValidMiniLeague(incoming())
+        && incoming().id == existing().id
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().creatorId == existing().creatorId
+        && incoming().creatorName == existing().creatorName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'memberIds', 'updatedAt'])
+        && (
+          (
+            // Self-join via invite code
+            !(request.auth.uid in existing().memberIds)
+            && (request.auth.uid in incoming().memberIds)
+            && incoming().memberIds.hasAll(existing().memberIds)
+            && incoming().memberIds.size() == existing().memberIds.size() + 1
+            && incoming().name == existing().name
+          )
+          || (
+            // Non-creator leaves league
+            request.auth.uid != existing().creatorId
+            && (request.auth.uid in existing().memberIds)
+            && !(request.auth.uid in incoming().memberIds)
+            && existing().memberIds.hasAll(incoming().memberIds)
+            && incoming().memberIds.size() == existing().memberIds.size() - 1
+            && incoming().name == existing().name
+          )
+          || (
+            // Creator or admin renames or manages members (creator must remain)
+            (existing().creatorId == request.auth.uid || isAdmin())
+            && existing().creatorId in incoming().memberIds
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidInviteCode(leagueId)
+        && (existing().creatorId == request.auth.uid || isAdmin());
+    }
+
+    // ---- /referrals/{code} (Immutable VIP Invite Codes) ----
+    match /referrals/{code} {
+      // Signed-in visitors can look up a specific invite code to verify who invited them
+      allow get: if isSignedIn() && isValidInviteCode(code);
+      // Listing is restricted to the code owner (or admin)
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidInviteCode(code)
+        && isValidReferralCode(incoming())
+        && incoming().code == code
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidInviteCode(code);
+    }
+
+    // ---- /referralClaims/{refereeUid} (One-Time Immutable Proof of Friend Signup) ----
+    match /referralClaims/{refereeUid} {
+      allow get: if isSignedIn()
+        && isValidId(refereeUid)
+        && (request.auth.uid == refereeUid || existing().referrerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.referrerId == request.auth.uid || resource.data.refereeUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(refereeUid)
+        && isValidReferralClaim(incoming())
+        && refereeUid == request.auth.uid
+        && incoming().refereeUid == request.auth.uid
+        && incoming().referrerId != request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/referrals/$(incoming().code))
+        && get(/databases/$(database)/documents/referrals/$(incoming().code)).data.ownerId == incoming().referrerId;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(refereeUid);
+    }
+
+    // ---- /crowdStats/{fixtureId} (Public Aggregate Prediction Consensus) ----
+    match /crowdStats/{fixtureId} {
+      allow get: if isValidShortId(fixtureId);
+      allow list: if resource.data.totalVotes >= 0;
+
+      allow create: if isVerified()
+        && isValidShortId(fixtureId)
+        && isValidCrowdStats(incoming())
+        && incoming().fixtureId == fixtureId
+        && incoming().totalVotes == 1
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/fixtures/$(fixtureId))
+        && get(/databases/$(database)/documents/fixtures/$(fixtureId)).data.status == 'scheduled';
+
+      allow update: if isVerified()
+        && isValidShortId(fixtureId)
+        && isValidCrowdStats(incoming())
+        && incoming().fixtureId == existing().fixtureId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'homeVotes', 'drawVotes', 'awayVotes', 'totalVotes', 'updatedAt'
+        ])
+        && math.abs(incoming().homeVotes - existing().homeVotes) <= 1
+        && math.abs(incoming().drawVotes - existing().drawVotes) <= 1
+        && math.abs(incoming().awayVotes - existing().awayVotes) <= 1
+        && math.abs(incoming().totalVotes - existing().totalVotes) <= 1
+        && exists(/databases/$(database)/documents/fixtures/$(fixtureId))
+        && get(/databases/$(database)/documents/fixtures/$(fixtureId)).data.status == 'scheduled';
+
+      allow delete: if isAdmin() && isValidShortId(fixtureId);
+    }
+
+    // ---- Validation Helpers for Support Tickets & Notifications ----
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerName', 'subject', 'transcript',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'subject', 'transcript',
+          'status', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && isValidShortId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 40
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 100
+        && data.transcript is string && data.transcript.size() >= 3 && data.transcript.size() <= 2000
+        && data.status is string && data.status in ['open', 'answered', 'closed']
+        && isOptionalString(data, 'adminReply', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserNotification(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'kind', 'title', 'message', 'read', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'kind', 'title', 'message', 'read', 'linkHref', 'createdAt'
+        ])
+        && isValidShortId(data.id)
+        && isValidId(data.ownerId)
+        && data.kind is string
+        && data.kind in ['payment_approved', 'payment_rejected', 'support_reply', 'system']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
+        && data.message is string && data.message.size() >= 2 && data.message.size() <= 360
+        && data.read is bool
+        && (!('linkHref' in data) || (data.linkHref is string && data.linkHref.size() <= 80 && (data.linkHref == '' || data.linkHref.matches('^#[a-zA-Z0-9_\\-]+$'))))
+        && data.createdAt is timestamp;
+    }
+
+    // ---- /supportTickets/{ticketId} (Escalated AI Support Chats for Admin Reply) ----
+    match /supportTickets/{ticketId} {
+      allow get: if isSignedIn()
+        && isValidShortId(ticketId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn()
+        && isValidShortId(ticketId)
+        && isValidSupportTicket(incoming())
+        && incoming().id == ticketId
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'open'
+        && !('adminReply' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidShortId(ticketId)
+        && isValidSupportTicket(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().ownerName == existing().ownerName
+        && incoming().subject == existing().subject
+        && incoming().transcript == existing().transcript
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminReply', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidShortId(ticketId);
+    }
+
+    // ---- /notifications/{notificationId} (Admin-Authored Payment & Support Inbox) ----
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn()
+        && isValidShortId(notificationId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isAdmin()
+        && isValidShortId(notificationId)
+        && isValidUserNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidShortId(notificationId)
+        && existing().ownerId == request.auth.uid
+        && isValidUserNotification(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        && incoming().read is bool;
+
+      allow delete: if isSignedIn()
+        && isValidShortId(notificationId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Alpha Odds — Football Score Predictions</title>
+    <meta
+      name="description"
+      content="Live football scores, real-time standings, team fixtures, official highlights, and Poisson xG-calibrated AI match predictions on Alpha Odds."
+    />
+    <meta property="og:title" content="Alpha Odds — Live Football Scores & AI Predictions" />
+    <meta
+      property="og:description"
+      content="Live football scores, real-time standings, team fixtures, official highlights, and Poisson xG-calibrated AI match predictions on Alpha Odds."
+    />
+    <meta property="og:image" content="/pwa-512x512.png" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Alpha Odds — Live Football Scores & AI Predictions" />
+    <meta
+      name="twitter:description"
+      content="Live football scores, real-time standings, team fixtures, official highlights, and Poisson xG-calibrated AI match predictions."
+    />
+    <meta name="twitter:image" content="/pwa-512x512.png" />
+    <meta name="theme-color" content="#001E28" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Alpha Odds" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      try {
+        var t = localStorage.getItem('alpha_odds_theme');
+        if (t === 'obsidian') {
+          document.documentElement.classList.add('dark');
+          document.documentElement.setAttribute('data-theme', 'obsidian');
+        } else if (t === 'dark') {
+          document.documentElement.classList.add('dark');
+          document.documentElement.setAttribute('data-theme', 'dark');
+        } else {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="bg-[var(--ao-canvas)] text-[var(--ao-ink)] antialiased selection:bg-[#0F7A4A]/20 selection:text-[#0F7A4A] dark:selection:bg-emerald-500/25 dark:selection:text-emerald-200 transition-colors">
+    <div id="root"></div>
+    <noscript>
+      <div style="padding:2rem;text-align:center;font-family:system-ui,sans-serif">
+        Please enable JavaScript to view live football scores and AI predictions on Alpha Odds.
+      </div>
+    </noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
