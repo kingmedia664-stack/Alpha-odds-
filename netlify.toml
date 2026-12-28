@@ -1,0 +1,155 @@
+[build]
+  command = "bun run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["firebase-applet-config.json"]
+
+# ---- API Route Redirects (must appear BEFORE the SPA fallback) ----
+
+[[redirects]]
+  from = "/api/payments/config"
+  to = "/.netlify/functions/payments-config"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/payments/status"
+  to = "/.netlify/functions/payments-status"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/payments/initialize"
+  to = "/.netlify/functions/payments-initialize"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/payments/verify"
+  to = "/.netlify/functions/payments-verify"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/team-logos"
+  to = "/.netlify/functions/team-logos"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/teams/search"
+  to = "/.netlify/functions/teams-search"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/teams/:league/:id/schedule"
+  to = "/.netlify/functions/teams-schedule?league=:league&id=:id"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/live-scores"
+  to = "/.netlify/functions/live-scores"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/featured-fixtures"
+  to = "/.netlify/functions/featured-fixtures"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/standings"
+  to = "/.netlify/functions/standings"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/match-details/:league/:eventId"
+  to = "/.netlify/functions/match-details?league=:league&eventId=:eventId"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/fixture-h2h-stats"
+  to = "/.netlify/functions/fixture-h2h-stats"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/fixtures/check-results"
+  to = "/.netlify/functions/fixtures-check-results"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/pick-of-the-day"
+  to = "/.netlify/functions/pick-of-the-day"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/match-videos"
+  to = "/.netlify/functions/match-videos"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/analyze-odds-image"
+  to = "/.netlify/functions/analyze-odds-image"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/predict-by-performance"
+  to = "/.netlify/functions/predict-by-performance"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai/accumulator"
+  to = "/.netlify/functions/ai-accumulator"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/team-history"
+  to = "/.netlify/functions/team-history"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai/virtuals-extract"
+  to = "/.netlify/functions/ai-virtuals-extract"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai/virtuals-analyze"
+  to = "/.netlify/functions/ai-virtuals-analyze"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/support/chat"
+  to = "/.netlify/functions/support-chat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai/fair-odds"
+  to = "/.netlify/functions/ai-fair-odds"
+  status = 200
+  force = true
+
+# ---- SPA Fallback (must stay LAST) ----
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

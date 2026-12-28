@@ -294,13 +294,35 @@ export function LiveCenterSection({
         const resp = await fetch(
           `/api/live-scores?date=${encodeURIComponent(dateStr)}&league=${encodeURIComponent(leagueFilter)}`,
         );
-        if (!resp.ok) throw new Error('Failed to fetch scores');
+        const contentType = resp.headers.get('content-type') || '';
+        const isJson = contentType.includes('application/json');
+        if (!resp.ok) {
+          let detail = `HTTP ${resp.status}${resp.statusText ? ` ${resp.statusText}` : ''}`;
+          if (isJson) {
+            try {
+              const errBody = (await resp.json()) as { error?: string };
+              if (errBody?.error) detail = `${errBody.error} (HTTP ${resp.status})`;
+            } catch {
+              // Keep HTTP status detail
+            }
+          }
+          throw new Error(`Live scores API error: ${detail}`);
+        }
+        if (!isJson) {
+          throw new Error(
+            'Live scores API returned HTML instead of JSON. Deploy the Node backend (server.ts) on a host that runs /api/* routes — static-only hosting like Netlify cannot run server.ts.',
+          );
+        }
         const data = (await resp.json()) as {
           matches?: LiveMatch[];
           leagues?: Array<{ code: string; name: string }>;
           updatedAt?: string;
           nextAvailableDate?: string;
+          error?: string;
         };
+        if (data.error) {
+          throw new Error(data.error);
+        }
         const nextList = data.matches || [];
         const queryKey = `${dateStr}:${leagueFilter}`;
         const sameQuery = prevQueryKeyRef.current === queryKey;
@@ -377,8 +399,15 @@ export function LiveCenterSection({
           setLeagues(data.leagues);
         }
         if (data.updatedAt) setScoresUpdatedAt(data.updatedAt);
-      } catch {
-        if (!silent) setScoresError('Could not load live scores right now. Please refresh.');
+      } catch (err) {
+        console.error('[LiveScores] Failed to load live scores:', err);
+        if (!silent) {
+          const message =
+            err instanceof Error && err.message
+              ? err.message
+              : 'Could not load live scores right now. Please refresh.';
+          setScoresError(message);
+        }
       } finally {
         if (!silent) setScoresLoading(false);
       }
