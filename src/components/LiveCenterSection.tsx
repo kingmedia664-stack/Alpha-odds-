@@ -27,7 +27,12 @@ import type {
 interface LiveCenterSectionProps {
   onPredictScore: (homeTeam: string, awayTeam: string) => void;
   onViewHistory: (homeTeam: string, awayTeam: string) => void;
-  requestedTab?: { tab: 'scores' | 'standings' | 'teams' | 'videos'; nonce: number } | null;
+  requestedTab?: {
+    tab: 'scores' | 'standings' | 'teams' | 'videos';
+    leagueCode?: string;
+    dayOffset?: number;
+    nonce: number;
+  } | null;
   onLiveCountChange?: (count: number) => void;
   onGoalAlert?: () => void;
   onMatchEvent?: (match: LiveMatch, kind: 'goal' | 'kickoff' | 'ft') => void;
@@ -202,8 +207,17 @@ export function LiveCenterSection({
   const [activeStream, setActiveStream] = useState<{ stream: LiveStream; match?: LiveMatch } | null>(null);
 
   useEffect(() => {
-    if (requestedTab?.tab) {
-      setActiveTab(requestedTab.tab);
+    if (!requestedTab?.tab) return;
+    setActiveTab(requestedTab.tab);
+    if (requestedTab.leagueCode) {
+      setLeagueFilter(requestedTab.leagueCode);
+      setLiveOnly(false);
+      setFollowingOnly(false);
+      setScoreSearch('');
+    }
+    if (typeof requestedTab.dayOffset === 'number' && Number.isFinite(requestedTab.dayOffset)) {
+      const clamped = Math.max(-1, Math.min(3, Math.round(requestedTab.dayOffset)));
+      setDayOffset(clamped);
     }
   }, [requestedTab]);
 
@@ -1136,13 +1150,24 @@ export function LiveCenterSection({
                             ? 'FT'
                             : m.statusDetail || 'LIVE';
 
+                      const hasQuickStats = Boolean(
+                        m.stats &&
+                          (m.stats.possession || m.stats.shotsOnTarget || m.stats.fouls),
+                      );
+
                       return (
                         <div
-                          key={flash ? `${m.id}-${flash.nonce}` : m.id}
-                          className={`px-2.5 sm:px-3.5 py-2 grid grid-cols-[24px_54px_1fr_30px_auto] sm:grid-cols-[26px_64px_1fr_34px_auto] items-center gap-2 sm:gap-3 hover:bg-[var(--ao-surface-elevated)] transition-colors ${
-                            flash ? 'ao-goal-flash' : ''
-                          }`}
+                          key={m.id}
+                          className="relative hover:bg-[var(--ao-surface-elevated)] transition-colors"
                         >
+                          {flash && (
+                            <span
+                              key={flash.nonce}
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 ao-goal-flash"
+                            />
+                          )}
+                          <div className="relative px-2.5 sm:px-3.5 py-2 grid grid-cols-[24px_54px_1fr_30px_auto] sm:grid-cols-[26px_64px_1fr_34px_auto] items-center gap-2 sm:gap-3">
                           {/* Pin star */}
                           <button
                             type="button"
@@ -1290,6 +1315,158 @@ export function LiveCenterSection({
                               </a>
                             )}
                           </div>
+                          </div>
+
+                          {/* Inline Live/FT Visual Possession Bar & Comparative Shots on Target */}
+                          {hasQuickStats && m.stats && (() => {
+                            const poss = m.stats.possession;
+                            const possTotal = poss ? poss.home + poss.away : 0;
+                            const homePossPct = poss
+                              ? possTotal > 0
+                                ? Math.round((poss.home / possTotal) * 100)
+                                : 50
+                              : 0;
+                            const awayPossPct = poss ? Math.max(0, 100 - homePossPct) : 0;
+                            const homePossLeads = Boolean(poss && poss.home > poss.away);
+                            const awayPossLeads = Boolean(poss && poss.away > poss.home);
+
+                            const sot = m.stats.shotsOnTarget;
+                            const sotTotal = sot ? sot.home + sot.away : 0;
+                            const homeSotPct = sot
+                              ? sotTotal > 0
+                                ? Math.round((sot.home / sotTotal) * 100)
+                                : 0
+                              : 0;
+                            const awaySotPct = sot
+                              ? sotTotal > 0
+                                ? Math.max(0, 100 - homeSotPct)
+                                : 0
+                              : 0;
+                            const homeSotLeads = Boolean(sot && sot.home > sot.away);
+                            const awaySotLeads = Boolean(sot && sot.away > sot.home);
+
+                            return (
+                              <button
+                                type="button"
+                                onClick={openDetails}
+                                aria-label={`View full match stats for ${m.homeTeam} vs ${m.awayTeam}`}
+                                className="relative w-full px-3 sm:px-3.5 py-2 pl-[34px] sm:pl-[40px] flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-6 gap-y-2 text-left border-t border-slate-100/80 dark:border-slate-800/70 hover:bg-[var(--ao-band)]/40 transition-colors cursor-pointer"
+                              >
+                                {poss && (
+                                  <div className="flex items-center gap-2 min-w-[180px] flex-1 max-w-[300px]">
+                                    <span
+                                      className={`font-[family-name:var(--font-mono)] text-[11px] tabular-nums w-8 shrink-0 transition-colors duration-300 ${
+                                        homePossLeads
+                                          ? 'font-bold text-[#0F7A4A] dark:text-emerald-400'
+                                          : 'font-medium text-[var(--ao-ink-muted)]'
+                                      }`}
+                                    >
+                                      {poss.home}%
+                                    </span>
+                                    <div className="flex-1 flex flex-col gap-1 min-w-0">
+                                      <span className="text-[9px] font-semibold uppercase tracking-wider text-[var(--ao-ink-subtle)] text-center leading-none">
+                                        Possession
+                                      </span>
+                                      <div
+                                        role="progressbar"
+                                        aria-label={`${m.homeTeam} possession ${poss.home}%, ${m.awayTeam} possession ${poss.away}%`}
+                                        aria-valuenow={homePossPct}
+                                        aria-valuemin={0}
+                                        aria-valuemax={100}
+                                        className="relative h-2 w-full rounded-full overflow-hidden flex bg-slate-200 dark:bg-slate-800"
+                                      >
+                                        <div
+                                          className="h-full bg-[#0F7A4A] dark:bg-emerald-500 transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width] motion-reduce:transition-none"
+                                          style={{ width: `${homePossPct}%` }}
+                                        />
+                                        <div
+                                          className="h-full bg-slate-400 dark:bg-slate-500 transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width] motion-reduce:transition-none"
+                                          style={{ width: `${awayPossPct}%` }}
+                                        />
+                                        <span
+                                          aria-hidden="true"
+                                          className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-[1px] -translate-x-1/2 bg-white/80 dark:bg-slate-950/80"
+                                        />
+                                      </div>
+                                    </div>
+                                    <span
+                                      className={`font-[family-name:var(--font-mono)] text-[11px] tabular-nums w-8 text-right shrink-0 transition-colors duration-300 ${
+                                        awayPossLeads
+                                          ? 'font-bold text-[var(--ao-ink)]'
+                                          : 'font-medium text-[var(--ao-ink-muted)]'
+                                      }`}
+                                    >
+                                      {poss.away}%
+                                    </span>
+                                  </div>
+                                )}
+
+                                {sot && (
+                                  <div className="flex items-center gap-2 min-w-[160px] flex-1 max-w-[240px]">
+                                    <span
+                                      className={`font-[family-name:var(--font-mono)] text-[11px] tabular-nums w-5 text-right shrink-0 transition-colors duration-300 ${
+                                        homeSotLeads
+                                          ? 'font-bold text-[#0F7A4A] dark:text-emerald-400'
+                                          : 'font-medium text-[var(--ao-ink-muted)]'
+                                      }`}
+                                    >
+                                      {sot.home}
+                                    </span>
+                                    <div className="flex-1 flex flex-col gap-1 min-w-0">
+                                      <span className="text-[9px] font-semibold uppercase tracking-wider text-[var(--ao-ink-subtle)] text-center leading-none whitespace-nowrap">
+                                        Shots on Target
+                                      </span>
+                                      <div
+                                        role="progressbar"
+                                        aria-label={`${m.homeTeam} ${sot.home} vs ${m.awayTeam} ${sot.away} shots on target`}
+                                        aria-valuenow={sot.home}
+                                        aria-valuemin={0}
+                                        aria-valuemax={Math.max(1, sotTotal)}
+                                        className="relative h-2 w-full rounded-full overflow-hidden flex bg-slate-200 dark:bg-slate-800"
+                                      >
+                                        {sotTotal > 0 && (
+                                          <>
+                                            <div
+                                              className="h-full bg-[#0F7A4A] dark:bg-emerald-500 transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width] motion-reduce:transition-none"
+                                              style={{ width: `${homeSotPct}%` }}
+                                            />
+                                            <div
+                                              className="h-full bg-slate-400 dark:bg-slate-500 transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width] motion-reduce:transition-none"
+                                              style={{ width: `${awaySotPct}%` }}
+                                            />
+                                          </>
+                                        )}
+                                        <span
+                                          aria-hidden="true"
+                                          className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-[1px] -translate-x-1/2 bg-white/80 dark:bg-slate-950/80"
+                                        />
+                                      </div>
+                                    </div>
+                                    <span
+                                      className={`font-[family-name:var(--font-mono)] text-[11px] tabular-nums w-5 shrink-0 ${
+                                        awaySotLeads
+                                          ? 'font-bold text-[var(--ao-ink)]'
+                                          : 'font-medium text-[var(--ao-ink-muted)]'
+                                      }`}
+                                    >
+                                      {sot.away}
+                                    </span>
+                                  </div>
+                                )}
+
+                                {m.stats.fouls && (
+                                  <div className="flex items-center gap-1.5 text-[10px] whitespace-nowrap shrink-0">
+                                    <span className="font-semibold uppercase tracking-wider text-[var(--ao-ink-subtle)]">
+                                      Fouls
+                                    </span>
+                                    <span className="font-[family-name:var(--font-mono)] font-semibold text-[var(--ao-ink)] tabular-nums">
+                                      {m.stats.fouls.home} – {m.stats.fouls.away}
+                                    </span>
+                                  </div>
+                                )}
+                              </button>
+                            );
+                          })()}
                         </div>
                       );
                     })}

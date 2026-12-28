@@ -6,6 +6,7 @@ import {
   ExternalLink,
   ImagePlus,
   Loader2,
+  Lock,
   Search,
   Share2,
   Trash2,
@@ -16,6 +17,15 @@ import { PerformancePredictorPanel } from './PerformancePredictorPanel';
 import { AccumulatorBuilderPanel } from './AccumulatorBuilderPanel';
 import { InstantVirtualsLabPanel } from './InstantVirtualsLabPanel';
 import { FairOddsFinderPanel } from './FairOddsFinderPanel';
+import { AnalysisUnlockGate } from './AnalysisUnlockGate';
+import { AffiliateButtons } from './AffiliateButtons';
+import {
+  buildMatchUnlockKey,
+  readMatchUnlock,
+  resolveMatchDateKey,
+  saveMatchUnlock,
+} from '../lib/payPerUnlock';
+import { WEEKLY_PRICE_SUMMARY } from '../config/plans';
 import type { AiHistoryItem, Fixture, OddsAnalysisResult, TeamHistoryResult } from '../types';
 
 interface AiMatchLabProps {
@@ -90,9 +100,20 @@ export function AiMatchLab({
   const [oddsError, setOddsError] = useState<string>('');
   const [oddsResult, setOddsResult] = useState<OddsAnalysisResult | null>(null);
   const [copiedOdds, setCopiedOdds] = useState(false);
+  const [oddsUnlockNonce, setOddsUnlockNonce] = useState(0);
+
+  const oddsDateKey = resolveMatchDateKey(oddsResult?.matchDate);
+  const oddsUnlockKey = oddsResult
+    ? buildMatchUnlockKey(oddsResult.homeTeam, oddsResult.awayTeam, oddsDateKey)
+    : '';
+  const hasOddsLocalUnlock = Boolean(oddsUnlockKey && readMatchUnlock(oddsUnlockKey));
+  const isOddsUnlocked = hasAiAccess || hasOddsLocalUnlock;
+  void oddsUnlockNonce;
 
   const buildOddsShareText = (r: OddsAnalysisResult) =>
-    `Alpha Odds AI Odds Analysis\n${r.homeTeam} vs ${r.awayTeam}\nProjected Score: ${r.predictedHomeGoals}-${r.predictedAwayGoals}\nPick: ${r.recommendedPick} (${r.confidence} confidence)\nImplied Probabilities: ${r.impliedProbabilities.homePct}% / ${r.impliedProbabilities.drawPct}% / ${r.impliedProbabilities.awayPct}%`;
+    isOddsUnlocked
+      ? `Alpha Odds AI Odds Analysis\n${r.homeTeam} vs ${r.awayTeam}\nProjected Score: ${r.predictedHomeGoals}-${r.predictedAwayGoals}\nPick: ${r.recommendedPick} (${r.confidence} confidence)\nImplied Probabilities: ${r.impliedProbabilities.homePct}% / ${r.impliedProbabilities.drawPct}% / ${r.impliedProbabilities.awayPct}%`
+      : `Alpha Odds AI Odds Analysis\n${r.homeTeam} vs ${r.awayTeam}\nProjected Score: ${r.predictedHomeGoals}-${r.predictedAwayGoals} (${r.confidence} confidence)\nImplied Probabilities: ${r.impliedProbabilities.homePct}% / ${r.impliedProbabilities.drawPct}% / ${r.impliedProbabilities.awayPct}%`;
 
   const handleCopyOdds = async () => {
     if (!oddsResult) return;
@@ -568,7 +589,7 @@ export function AiMatchLab({
                   Paid plan required to generate scores
                 </p>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Choose VIP (GHS 300), VVIP (GHS 500), or VVVIP (GHS 1,000) to unlock AI odds image predictions.
+                  Choose {WEEKLY_PRICE_SUMMARY} to unlock AI odds image predictions.
                 </p>
                 <div className="flex flex-wrap gap-2 pt-1">
                   <a
@@ -639,9 +660,21 @@ export function AiMatchLab({
                       <ClubShield name={oddsResult.awayTeam} size="sm" />
                       <span>{oddsResult.awayTeam}</span>
                     </h3>
-                    <p className="mt-1 text-xs font-medium text-[#0F7A4A] dark:text-emerald-400">
-                      {oddsResult.recommendedPick} · {oddsResult.confidence} confidence
-                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-medium text-[#0F7A4A] dark:text-emerald-400">
+                      {isOddsUnlocked ? (
+                        <span>{oddsResult.recommendedPick}</span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-400">
+                          <Lock className="w-3 h-3" />
+                          <span>Best Bet:</span>
+                          <span aria-hidden="true" className="blur-[4px] select-none pointer-events-none">
+                            {oddsResult.recommendedPick}
+                          </span>
+                        </span>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span>{oddsResult.confidence} confidence</span>
+                    </div>
                   </div>
 
                   <div className="text-left sm:text-right">
@@ -717,37 +750,60 @@ export function AiMatchLab({
                   </div>
                 )}
 
-                {/* Analysis prose */}
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
-                    Projection Summary
-                  </h4>
-                  <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                    {oddsResult.analysis}
-                  </p>
-                </div>
-
-                {/* Alternative scores */}
-                {oddsResult.alternativeScores.length > 0 && (
-                  <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-                    <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-3">
-                      Alternative Scorelines
-                    </h4>
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {oddsResult.alternativeScores.slice(0, 3).map((alt, idx) => (
-                        <div
-                          key={`${alt.score}-${idx}`}
-                          className="py-2 flex items-baseline gap-4 text-sm"
-                        >
-                          <span className="font-[family-name:var(--font-mono)] font-semibold text-slate-900 dark:text-slate-100 tabular-nums w-14 shrink-0">
-                            {alt.score}
-                          </span>
-                          <span className="text-slate-600 dark:text-slate-400">{alt.rationale}</span>
-                        </div>
-                      ))}
+                {/* Locked / Unlocked Best Bet, Summary & Alternative Scorelines */}
+                <AnalysisUnlockGate
+                  unlocked={isOddsUnlocked}
+                  homeTeam={oddsResult.homeTeam}
+                  awayTeam={oddsResult.awayTeam}
+                  matchDate={oddsDateKey}
+                  onUnlocked={(reference) => {
+                    saveMatchUnlock(oddsUnlockKey, reference);
+                    setOddsUnlockNonce((n) => n + 1);
+                  }}
+                >
+                  <div className="space-y-5">
+                    <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/60 rounded-md flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#0F7A4A] dark:text-emerald-400">
+                        Best Bet
+                      </span>
+                      <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {oddsResult.recommendedPick}
+                      </span>
                     </div>
+
+                    {/* Analysis prose */}
+                    <div>
+                      <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
+                        Projection Summary
+                      </h4>
+                      <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                        {oddsResult.analysis}
+                      </p>
+                    </div>
+
+                    {/* Alternative scores */}
+                    {oddsResult.alternativeScores.length > 0 && (
+                      <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+                        <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-3">
+                          Alternative Scorelines
+                        </h4>
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {oddsResult.alternativeScores.slice(0, 3).map((alt, idx) => (
+                            <div
+                              key={`${alt.score}-${idx}`}
+                              className="py-2 flex items-baseline gap-4 text-sm"
+                            >
+                              <span className="font-[family-name:var(--font-mono)] font-semibold text-slate-900 dark:text-slate-100 tabular-nums w-14 shrink-0">
+                                {alt.score}
+                              </span>
+                              <span className="text-slate-600 dark:text-slate-400">{alt.rationale}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
+                </AnalysisUnlockGate>
 
                 {/* Direct cross-link to H2H history + Share */}
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
@@ -786,6 +842,9 @@ export function AiMatchLab({
                     </button>
                   </div>
                 </div>
+
+                {/* Affiliate Sportsbook Buttons + 18+ notice */}
+                <AffiliateButtons />
               </div>
             )}
           </div>

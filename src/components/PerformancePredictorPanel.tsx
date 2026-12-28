@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowLeftRight, ArrowRight, Check, Copy, ExternalLink, Loader2, Share2 } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Check, Copy, ExternalLink, Loader2, Lock, Share2 } from 'lucide-react';
 import { ClubShield } from './ClubShield';
+import { AnalysisUnlockGate } from './AnalysisUnlockGate';
+import { AffiliateButtons } from './AffiliateButtons';
+import {
+  buildMatchUnlockKey,
+  readMatchUnlock,
+  resolveMatchDateKey,
+  saveMatchUnlock,
+} from '../lib/payPerUnlock';
+import { WEEKLY_PRICE_SUMMARY } from '../config/plans';
 import alphaOddsLabImg from '../assets/images/alpha_odds_lab_1798196518272.jpg';
 import type { PerformancePredictionResult, TeamPerformanceSnapshot } from '../types';
 
@@ -217,9 +226,21 @@ export function PerformancePredictorPanel({
   const [error, setError] = useState('');
   const [result, setResult] = useState<PerformancePredictionResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [unlockNonce, setUnlockNonce] = useState(0);
+
+  const matchDateKey = resolveMatchDateKey();
+  const unlockKey = result
+    ? buildMatchUnlockKey(result.homeTeam, result.awayTeam, matchDateKey)
+    : '';
+  const hasLocalUnlock = Boolean(unlockKey && readMatchUnlock(unlockKey));
+  const isAnalysisUnlocked = hasAiAccess || hasLocalUnlock;
+  // Depend on unlockNonce so React re-evaluates localStorage unlock state immediately after payment
+  void unlockNonce;
 
   const buildShareText = (r: PerformancePredictionResult) =>
-    `Alpha Odds AI Prediction\n${r.homeTeam} vs ${r.awayTeam}\nProjected Score: ${r.predictedHomeGoals}-${r.predictedAwayGoals}\nPick: ${r.recommendedPick} (${r.confidence} confidence)\nWin/Draw/Away: ${clampPct(r.probabilities.homePct)}% / ${clampPct(r.probabilities.drawPct)}% / ${clampPct(r.probabilities.awayPct)}%`;
+    isAnalysisUnlocked
+      ? `Alpha Odds AI Prediction\n${r.homeTeam} vs ${r.awayTeam}\nProjected Score: ${r.predictedHomeGoals}-${r.predictedAwayGoals}\nPick: ${r.recommendedPick} (${r.confidence} confidence)\nWin/Draw/Away: ${clampPct(r.probabilities.homePct)}% / ${clampPct(r.probabilities.drawPct)}% / ${clampPct(r.probabilities.awayPct)}%`
+      : `Alpha Odds AI Prediction\n${r.homeTeam} vs ${r.awayTeam}\nProjected Score: ${r.predictedHomeGoals}-${r.predictedAwayGoals} (${r.confidence} confidence)\nWin/Draw/Away: ${clampPct(r.probabilities.homePct)}% / ${clampPct(r.probabilities.drawPct)}% / ${clampPct(r.probabilities.awayPct)}%`;
 
   const handleCopyResult = async () => {
     if (!result) return;
@@ -490,7 +511,7 @@ export function PerformancePredictorPanel({
 
         {!hasAiAccess && (
           <p className="text-xs text-slate-600 dark:text-slate-400">
-            Activate VIP (GHS 300), VVIP (GHS 500), or VVVIP (GHS 1,000) to run worldwide live team performance score predictions.
+            Activate {WEEKLY_PRICE_SUMMARY} to run worldwide live team performance score predictions.
           </p>
         )}
 
@@ -549,9 +570,21 @@ export function PerformancePredictorPanel({
                   </h3>
                   <ClubShield name={result.awayTeam} size="md" />
                 </div>
-                <p className="text-xs font-medium text-[#0F7A4A] dark:text-emerald-400">
-                  {result.recommendedPick} · {result.confidence} confidence
-                </p>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#0F7A4A] dark:text-emerald-400">
+                  {isAnalysisUnlocked ? (
+                    <span>{result.recommendedPick}</span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-400">
+                      <Lock className="w-3 h-3" />
+                      <span>Best Bet:</span>
+                      <span aria-hidden="true" className="blur-[4px] select-none pointer-events-none">
+                        {result.recommendedPick}
+                      </span>
+                    </span>
+                  )}
+                  <span aria-hidden="true">·</span>
+                  <span>{result.confidence} confidence</span>
+                </div>
               </div>
 
               <div className="text-left sm:text-right shrink-0">
@@ -562,7 +595,7 @@ export function PerformancePredictorPanel({
               </div>
             </div>
 
-            {/* Probabilities */}
+            {/* Probabilities (Always visible teaser) */}
             <div className="space-y-3">
               <div className="grid grid-cols-3 gap-4">
                 <div>
@@ -600,103 +633,127 @@ export function PerformancePredictorPanel({
               </div>
             </div>
 
-            {/* Poisson xG & Goal Market Calibration */}
-            {(result.expectedGoals ||
-              typeof result.bttsPct === 'number' ||
-              typeof result.over25Pct === 'number') && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-                {result.expectedGoals && (
-                  <div className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-sm">
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Expected Goals (xG)</p>
-                    <p className="mt-0.5 font-[family-name:var(--font-mono)] text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {result.expectedGoals.home.toFixed(2)} – {result.expectedGoals.away.toFixed(2)}
-                    </p>
-                  </div>
-                )}
-                {typeof result.bttsPct === 'number' && (
-                  <div className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-sm">
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">BTTS (Both Score)</p>
-                    <p className="mt-0.5 font-[family-name:var(--font-mono)] text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {clampPct(result.bttsPct)}%
-                    </p>
-                  </div>
-                )}
-                {typeof result.over25Pct === 'number' && (
-                  <div className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-sm">
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Over 2.5 Goals</p>
-                    <p className="mt-0.5 font-[family-name:var(--font-mono)] text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {clampPct(result.over25Pct)}%
-                    </p>
-                  </div>
-                )}
-                {result.quantProbabilities && (
-                  <div className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-sm">
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Poisson 1X2 Model</p>
-                    <p className="mt-0.5 font-[family-name:var(--font-mono)] text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {clampPct(result.quantProbabilities.homePct)}/{clampPct(result.quantProbabilities.drawPct)}/{clampPct(result.quantProbabilities.awayPct)}%
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Analysis & Key Factors */}
-            <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-6 pt-2">
-              <div className="space-y-3">
-                <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Performance Assessment
-                </h4>
-                <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{result.analysis}</p>
-                {result.headToHeadSummary && (
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed pt-1">
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">Head-to-Head:</span>{' '}
-                    {result.headToHeadSummary}
-                  </p>
-                )}
-              </div>
-
-              {Array.isArray(result.keyFactors) && result.keyFactors.length > 0 && (
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Key Factors
-                  </h4>
-                  <ol className="space-y-1.5 text-sm text-slate-700 dark:text-slate-300">
-                    {result.keyFactors.map((factor, idx) => (
-                      <li key={`factor-${idx}`} className="flex items-start gap-2.5">
-                        <span className="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#0F7A4A] dark:text-emerald-400 pt-0.5 tabular-nums shrink-0">
-                          {String(idx + 1).padStart(2, '0')}.
-                        </span>
-                        <span>{factor}</span>
-                      </li>
-                    ))}
-                  </ol>
+            {/* Locked / Unlocked Best Bet & Detailed Reasoning */}
+            <AnalysisUnlockGate
+              unlocked={isAnalysisUnlocked}
+              homeTeam={result.homeTeam}
+              awayTeam={result.awayTeam}
+              matchDate={matchDateKey}
+              onUnlocked={(reference) => {
+                saveMatchUnlock(unlockKey, reference);
+                setUnlockNonce((n) => n + 1);
+              }}
+            >
+              <div className="space-y-6">
+                {/* Best Bet Banner */}
+                <div className="p-3.5 bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/60 rounded-md flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#0F7A4A] dark:text-emerald-400">
+                    Best Bet
+                  </span>
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {result.recommendedPick}
+                  </span>
                 </div>
-              )}
-            </div>
 
-            {/* Alternative Scores */}
-            {Array.isArray(result.alternativeScores) && result.alternativeScores.length > 0 && (
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-                <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 mb-3">
-                  Alternative Likely Scorelines
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {result.alternativeScores.slice(0, 3).map((alt, idx) => (
-                    <div
-                      key={`${alt.score}-${idx}`}
-                      className="p-3 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-md"
-                    >
-                      <p className="font-[family-name:var(--font-display)] text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums leading-none">
-                        {alt.score}
+                {/* Poisson xG & Goal Market Calibration */}
+                {(result.expectedGoals ||
+                  typeof result.bttsPct === 'number' ||
+                  typeof result.over25Pct === 'number') && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                    {result.expectedGoals && (
+                      <div className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-sm">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Expected Goals (xG)</p>
+                        <p className="mt-0.5 font-[family-name:var(--font-mono)] text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                          {result.expectedGoals.home.toFixed(2)} – {result.expectedGoals.away.toFixed(2)}
+                        </p>
+                      </div>
+                    )}
+                    {typeof result.bttsPct === 'number' && (
+                      <div className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-sm">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">BTTS (Both Score)</p>
+                        <p className="mt-0.5 font-[family-name:var(--font-mono)] text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                          {clampPct(result.bttsPct)}%
+                        </p>
+                      </div>
+                    )}
+                    {typeof result.over25Pct === 'number' && (
+                      <div className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-sm">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Over 2.5 Goals</p>
+                        <p className="mt-0.5 font-[family-name:var(--font-mono)] text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                          {clampPct(result.over25Pct)}%
+                        </p>
+                      </div>
+                    )}
+                    {result.quantProbabilities && (
+                      <div className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-sm">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Poisson 1X2 Model</p>
+                        <p className="mt-0.5 font-[family-name:var(--font-mono)] text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                          {clampPct(result.quantProbabilities.homePct)}/{clampPct(result.quantProbabilities.drawPct)}/{clampPct(result.quantProbabilities.awayPct)}%
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Analysis & Key Factors */}
+                <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-6 pt-2">
+                  <div className="space-y-3">
+                    <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      Performance Assessment
+                    </h4>
+                    <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{result.analysis}</p>
+                    {result.headToHeadSummary && (
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed pt-1">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">Head-to-Head:</span>{' '}
+                        {result.headToHeadSummary}
                       </p>
-                      <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-snug">
-                        {alt.rationale}
-                      </p>
+                    )}
+                  </div>
+
+                  {Array.isArray(result.keyFactors) && result.keyFactors.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        Key Factors
+                      </h4>
+                      <ol className="space-y-1.5 text-sm text-slate-700 dark:text-slate-300">
+                        {result.keyFactors.map((factor, idx) => (
+                          <li key={`factor-${idx}`} className="flex items-start gap-2.5">
+                            <span className="font-[family-name:var(--font-mono)] text-xs font-semibold text-[#0F7A4A] dark:text-emerald-400 pt-0.5 tabular-nums shrink-0">
+                              {String(idx + 1).padStart(2, '0')}.
+                            </span>
+                            <span>{factor}</span>
+                          </li>
+                        ))}
+                      </ol>
                     </div>
-                  ))}
+                  )}
                 </div>
+
+                {/* Alternative Scores */}
+                {Array.isArray(result.alternativeScores) && result.alternativeScores.length > 0 && (
+                  <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+                    <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 mb-3">
+                      Alternative Likely Scorelines
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {result.alternativeScores.slice(0, 3).map((alt, idx) => (
+                        <div
+                          key={`${alt.score}-${idx}`}
+                          className="p-3 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-md"
+                        >
+                          <p className="font-[family-name:var(--font-display)] text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums leading-none">
+                            {alt.score}
+                          </p>
+                          <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-snug">
+                            {alt.rationale}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
+            </AnalysisUnlockGate>
 
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -740,13 +797,18 @@ export function PerformancePredictorPanel({
                 </button>
               </div>
             </div>
+
+            {/* Affiliate Sportsbook Buttons + 18+ notice */}
+            <AffiliateButtons />
           </div>
 
-          {/* Side-by-side Performance Cards */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <TeamPerformanceCard label="Home Form" perf={result.homePerformance} />
-            <TeamPerformanceCard label="Away Form" perf={result.awayPerformance} />
-          </div>
+          {/* Side-by-side Performance Cards (only shown when unlocked) */}
+          {isAnalysisUnlocked && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <TeamPerformanceCard label="Home Form" perf={result.homePerformance} />
+              <TeamPerformanceCard label="Away Form" perf={result.awayPerformance} />
+            </div>
+          )}
 
           {/* Grounded web sources */}
           {Array.isArray(result.sources) && result.sources.length > 0 && (

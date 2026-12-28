@@ -3,6 +3,12 @@ import type { NextFunction, Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import firebaseConfigJson from './firebase-applet-config.json' with { type: 'json' };
+import {
+  ALLOWED_PAYMENT_AMOUNTS_PESEWAS,
+  PLANS,
+  SINGLE_MATCH_UNLOCK,
+  WEEKLY_PRICE_SUMMARY,
+} from './src/config/plans.ts';
 
 const ADMIN_EMAIL = 'kingmedia664@gmail.com';
 
@@ -18,10 +24,10 @@ const PASS_SECRET =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
 const TIER_CONFIG = {
-  starter: { id: 'starter', name: 'Starter', priceGhs: 50, amountPesewas: 5000, durationDays: 7, creditsTotal: 5 },
-  vip: { id: 'vip', name: 'VIP', priceGhs: 300, amountPesewas: 30000, durationDays: 30, creditsTotal: 15 },
-  vvip: { id: 'vvip', name: 'VVIP', priceGhs: 500, amountPesewas: 50000, durationDays: 30, creditsTotal: 40 },
-  vvvip: { id: 'vvvip', name: 'VVVIP', priceGhs: 1000, amountPesewas: 100000, durationDays: 30, creditsTotal: 9999 },
+  starter: { ...PLANS.starter, priceGhs: PLANS.starter.priceGHS },
+  vip: { ...PLANS.vip, priceGhs: PLANS.vip.priceGHS },
+  vvip: { ...PLANS.vvip, priceGhs: PLANS.vvip.priceGHS },
+  vvvip: { ...PLANS.vvvip, priceGhs: PLANS.vvvip.priceGHS },
 } as const;
 
 type TierId = keyof typeof TIER_CONFIG;
@@ -620,11 +626,17 @@ app.get('/api/teams/search', async (req: Request, res: Response) => {
 });
 
 // ---- Team Upcoming Matches & Recent Results (cached 2 min) ----
+interface EspnCompetitorStat {
+  name?: string;
+  displayValue?: string;
+}
+
 interface EspnCompetitor {
   homeAway?: string;
   score?: { displayValue?: string; value?: number } | string;
   winner?: boolean;
   form?: string;
+  statistics?: EspnCompetitorStat[];
   team?: {
     id?: string;
     displayName?: string;
@@ -633,6 +645,69 @@ interface EspnCompetitor {
     color?: string;
     logos?: Array<{ href?: string }>;
     logo?: string;
+  };
+}
+
+interface QuickMatchStats {
+  possession?: { home: number; away: number };
+  shotsOnTarget?: { home: number; away: number };
+  fouls?: { home: number; away: number };
+}
+
+function readStatNum(
+  stats: EspnCompetitorStat[] | undefined,
+  name: string,
+): number | null {
+  if (!Array.isArray(stats)) return null;
+  const entry = stats.find((s) => s?.name === name);
+  if (!entry || entry.displayValue === undefined) return null;
+  const cleaned = String(entry.displayValue).replace(/[^0-9.\-]/g, '');
+  const n = Number.parseFloat(cleaned);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function extractQuickMatchStats(
+  homeStats: EspnCompetitorStat[] | undefined,
+  awayStats: EspnCompetitorStat[] | undefined,
+): QuickMatchStats | undefined {
+  const result: QuickMatchStats = {};
+
+  const hPoss = readStatNum(homeStats, 'possessionPct');
+  const aPoss = readStatNum(awayStats, 'possessionPct');
+  if (hPoss !== null && aPoss !== null && hPoss + aPoss > 0) {
+    const roundedHome = Math.max(0, Math.min(100, Math.round(hPoss)));
+    result.possession = { home: roundedHome, away: Math.max(0, 100 - roundedHome) };
+  }
+
+  const hSot = readStatNum(homeStats, 'shotsOnTarget');
+  const aSot = readStatNum(awayStats, 'shotsOnTarget');
+  if (hSot !== null && aSot !== null) {
+    result.shotsOnTarget = { home: Math.round(hSot), away: Math.round(aSot) };
+  }
+
+  const hFouls = readStatNum(homeStats, 'foulsCommitted');
+  const aFouls = readStatNum(awayStats, 'foulsCommitted');
+  if (hFouls !== null && aFouls !== null) {
+    result.fouls = { home: Math.round(hFouls), away: Math.round(aFouls) };
+  }
+
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+interface EspnOddsMoneylineEntry {
+  close?: { odds?: string | number };
+  open?: { odds?: string | number };
+}
+
+interface EspnOddsEntry {
+  provider?: { name?: string };
+  drawOdds?: { moneyLine?: string | number };
+  homeTeamOdds?: { moneyLine?: string | number };
+  awayTeamOdds?: { moneyLine?: string | number };
+  moneyline?: {
+    home?: EspnOddsMoneylineEntry;
+    draw?: EspnOddsMoneylineEntry;
+    away?: EspnOddsMoneylineEntry;
   };
 }
 
@@ -653,6 +728,7 @@ interface EspnEvent {
     };
     broadcasts?: Array<{ names?: string[] }>;
     competitors?: EspnCompetitor[];
+    odds?: EspnOddsEntry[];
   }>;
 }
 
@@ -845,6 +921,10 @@ app.get('/api/live-scores', async (req: Request, res: Response) => {
             .slice(0, 4);
           const matchUrl =
             ev.links?.find((l) => typeof l.href === 'string' && isSafeHttpUrl(l.href))?.href || '';
+          const quickStats =
+            state === 'in' || state === 'post'
+              ? extractQuickMatchStats(home?.statistics, away?.statistics)
+              : undefined;
           return {
             id: `${lg.code}_${ev.id || ev.date}`,
             leagueCode: lg.code,
@@ -862,6 +942,7 @@ app.get('/api/live-scores', async (req: Request, res: Response) => {
             venue: comp?.venue?.fullName || '',
             broadcasts,
             matchUrl,
+            ...(quickStats ? { stats: quickStats } : {}),
           };
         });
       }),
@@ -876,6 +957,33 @@ app.get('/api/live-scores', async (req: Request, res: Response) => {
         }
         return Date.parse(a.kickoffAt) - Date.parse(b.kickoffAt);
       });
+
+    // Fallback: if any live (in-progress) matches lack scoreboard stats, pull ESPN summary in parallel (cap 6)
+    const liveNeedingStats = matches
+      .filter((m) => m.state === 'in' && !m.stats)
+      .slice(0, 6);
+    if (liveNeedingStats.length > 0) {
+      await Promise.allSettled(
+        liveNeedingStats.map(async (m) => {
+          const parts = m.id.split('_');
+          const evId = parts[parts.length - 1] || '';
+          if (!/^\d+$/.test(evId)) return;
+          const sr = await fetch(
+            `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(m.leagueCode)}/summary?event=${encodeURIComponent(evId)}`,
+            { signal: AbortSignal.timeout(3500) },
+          );
+          if (!sr.ok) return;
+          const sj = (await sr.json()) as {
+            boxscore?: { teams?: Array<{ homeAway?: string; statistics?: EspnCompetitorStat[] }> };
+          };
+          const teams = sj.boxscore?.teams || [];
+          const h = teams.find((t) => t.homeAway === 'home') || teams[0];
+          const a = teams.find((t) => t.homeAway === 'away') || teams[1];
+          const qs = extractQuickMatchStats(h?.statistics, a?.statistics);
+          if (qs) m.stats = qs;
+        }),
+      );
+    }
 
     let nextAvailableDate = '';
     if (matches.length === 0 && dateParam) {
@@ -940,11 +1048,11 @@ const FEATURED_COMPETITIONS: Array<{
   maxItems: number;
   prefix: string;
 }> = [
-  { code: 'eng.1', name: 'Premier League', maxItems: 4, prefix: 'pl' },
-  { code: 'esp.1', name: 'La Liga', maxItems: 3, prefix: 'll' },
-  { code: 'ita.1', name: 'Serie A', maxItems: 3, prefix: 'sa' },
-  { code: 'ger.1', name: 'Bundesliga', maxItems: 2, prefix: 'bl' },
-  { code: 'uefa.champions', name: 'Champions League', maxItems: 2, prefix: 'cl' },
+  { code: 'eng.1', name: 'Premier League', maxItems: 6, prefix: 'pl' },
+  { code: 'esp.1', name: 'La Liga', maxItems: 5, prefix: 'll' },
+  { code: 'ita.1', name: 'Serie A', maxItems: 5, prefix: 'sa' },
+  { code: 'ger.1', name: 'Bundesliga', maxItems: 4, prefix: 'bl' },
+  { code: 'uefa.champions', name: 'Champions League', maxItems: 4, prefix: 'cl' },
 ];
 
 let featuredCache: { at: number; data: unknown } | null = null;
@@ -977,6 +1085,44 @@ function sanitizeFormString(raw: string | undefined): string {
     .slice(0, 5);
 }
 
+function americanToDecimal(raw: string | number | undefined): string | null {
+  if (raw === undefined || raw === null) return null;
+  const str = String(raw).trim().toUpperCase();
+  if (!str) return null;
+  if (str === 'EV' || str === 'EVEN') return '2.00';
+  const num = Number(str.replace(/,/g, ''));
+  if (!Number.isFinite(num) || num === 0) return null;
+  const dec = num > 0 ? 1 + num / 100 : 1 + 100 / Math.abs(num);
+  if (!Number.isFinite(dec) || dec <= 1.0 || dec > 100) return null;
+  return dec.toFixed(2);
+}
+
+function extractEspn1x2Odds(
+  oddsArr?: EspnOddsEntry[],
+): { home: string; draw: string; away: string; provider?: string } | undefined {
+  if (!Array.isArray(oddsArr) || oddsArr.length === 0) return undefined;
+  for (const entry of oddsArr) {
+    const ml = entry.moneyline;
+    const rawHome =
+      ml?.home?.close?.odds ?? ml?.home?.open?.odds ?? entry.homeTeamOdds?.moneyLine;
+    const rawDraw =
+      ml?.draw?.close?.odds ?? ml?.draw?.open?.odds ?? entry.drawOdds?.moneyLine;
+    const rawAway =
+      ml?.away?.close?.odds ?? ml?.away?.open?.odds ?? entry.awayTeamOdds?.moneyLine;
+    const home = americanToDecimal(rawHome);
+    const draw = americanToDecimal(rawDraw);
+    const away = americanToDecimal(rawAway);
+    if (home && draw && away) {
+      const provider =
+        typeof entry.provider?.name === 'string' && entry.provider.name.trim()
+          ? entry.provider.name.trim().slice(0, 40)
+          : undefined;
+      return provider ? { home, draw, away, provider } : { home, draw, away };
+    }
+  }
+  return undefined;
+}
+
 app.get('/api/featured-fixtures', async (_req: Request, res: Response) => {
   if (featuredCache && Date.now() - featuredCache.at < 5 * 60 * 1000) {
     res.json(featuredCache.data);
@@ -993,11 +1139,25 @@ app.get('/api/featured-fixtures', async (_req: Request, res: Response) => {
           `https://site.api.espn.com/apis/site/v2/sports/soccer/${comp.code}/scoreboard`,
           { signal: AbortSignal.timeout(5500) },
         );
-        if (!baseResp.ok) return [];
+        if (!baseResp.ok) {
+          return {
+            fixtures: [] as Array<Record<string, unknown>>,
+            meta: { code: comp.code, name: comp.name, logo: '', totalUpcoming: 0 },
+          };
+        }
         const baseJson = (await baseResp.json()) as {
           events?: EspnEvent[];
-          leagues?: Array<{ calendar?: unknown[] }>;
+          leagues?: Array<{
+            calendar?: unknown[];
+            logos?: Array<{ href?: string; rel?: string[] }>;
+          }>;
         };
+
+        const rawLeagueLogo =
+          baseJson.leagues?.[0]?.logos?.find((l) => l.rel?.includes('full'))?.href ||
+          baseJson.leagues?.[0]?.logos?.[0]?.href ||
+          '';
+        const leagueLogo = isSafeLogoCdnUrl(rawLeagueLogo) ? rawLeagueLogo : '';
 
         const rawEvents: EspnEvent[] = [];
         const seenIds = new Set<string>();
@@ -1042,69 +1202,90 @@ app.get('/api/featured-fixtures', async (_req: Request, res: Response) => {
           }
         }
 
-        const mapped = rawEvents
+        const futureSorted = rawEvents
           .filter((ev) => {
             const ts = Date.parse(ev.date || '');
             const st = ev.competitions?.[0]?.status?.type?.state;
             return Number.isFinite(ts) && ts >= nowMs && st !== 'post';
           })
-          .sort((a, b) => Date.parse(a.date || '') - Date.parse(b.date || ''))
-          .slice(0, comp.maxItems)
-          .map((ev) => {
-            const c = ev.competitions?.[0];
-            const competitors = c?.competitors || [];
-            const home = competitors.find((x) => x.homeAway === 'home') || competitors[0];
-            const away = competitors.find((x) => x.homeAway === 'away') || competitors[1];
-            const homeTeam = (home?.team?.displayName || home?.team?.shortDisplayName || 'Home')
-              .trim()
-              .slice(0, 40);
-            const awayTeam = (away?.team?.displayName || away?.team?.shortDisplayName || 'Away')
-              .trim()
-              .slice(0, 40);
-            const rawState = c?.status?.type?.state || 'pre';
-            const status: 'scheduled' | 'live' | 'finished' =
-              rawState === 'in' ? 'live' : rawState === 'post' ? 'finished' : 'scheduled';
-            const stadium = (c?.venue?.fullName || comp.name).trim().slice(0, 60);
-            const parsedKickoff = Date.parse(ev.date || '');
-            const kickoffAt = Number.isFinite(parsedKickoff)
-              ? new Date(parsedKickoff).toISOString()
-              : new Date().toISOString();
-            const safeEvId = String(ev.id || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
-            const fixtureObj: Record<string, unknown> = {
-              id: `${comp.prefix}_${safeEvId || `${Date.parse(kickoffAt)}`}`.slice(0, 64),
-              matchday: 1,
-              competition: comp.name,
-              homeTeam: homeTeam.length >= 2 ? homeTeam : 'Home FC',
-              homeShort: sanitizeShortCode(home?.team?.abbreviation, homeTeam),
-              homeColor: sanitizeHexColor(home?.team?.color, '#0F172A'),
-              awayTeam: awayTeam.length >= 2 ? awayTeam : 'Away FC',
-              awayShort: sanitizeShortCode(away?.team?.abbreviation, awayTeam),
-              awayColor: sanitizeHexColor(away?.team?.color, '#0F7A4A'),
-              homeForm: sanitizeFormString(home?.form),
-              awayForm: sanitizeFormString(away?.form),
-              stadium: stadium.length >= 2 ? stadium : comp.name,
-              kickoffAt,
-              status,
-            };
-            if (status === 'live') {
-              const hs = Number(readCompetitorScore(home));
-              const as = Number(readCompetitorScore(away));
-              if (Number.isFinite(hs)) fixtureObj.homeScore = Math.max(0, Math.min(20, Math.round(hs)));
-              if (Number.isFinite(as)) fixtureObj.awayScore = Math.max(0, Math.min(20, Math.round(as)));
-            }
-            return fixtureObj;
-          });
+          .sort((a, b) => Date.parse(a.date || '') - Date.parse(b.date || ''));
 
-        return mapped;
+        const mapped = futureSorted.slice(0, comp.maxItems).map((ev) => {
+          const c = ev.competitions?.[0];
+          const competitors = c?.competitors || [];
+          const home = competitors.find((x) => x.homeAway === 'home') || competitors[0];
+          const away = competitors.find((x) => x.homeAway === 'away') || competitors[1];
+          const homeTeam = (home?.team?.displayName || home?.team?.shortDisplayName || 'Home')
+            .trim()
+            .slice(0, 40);
+          const awayTeam = (away?.team?.displayName || away?.team?.shortDisplayName || 'Away')
+            .trim()
+            .slice(0, 40);
+          const rawState = c?.status?.type?.state || 'pre';
+          const status: 'scheduled' | 'live' | 'finished' =
+            rawState === 'in' ? 'live' : rawState === 'post' ? 'finished' : 'scheduled';
+          const stadium = (c?.venue?.fullName || comp.name).trim().slice(0, 60);
+          const parsedKickoff = Date.parse(ev.date || '');
+          const kickoffAt = Number.isFinite(parsedKickoff)
+            ? new Date(parsedKickoff).toISOString()
+            : new Date().toISOString();
+          const safeEvId = String(ev.id || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
+          const homeLogo = readCompetitorLogo(home);
+          const awayLogo = readCompetitorLogo(away);
+          const odds1x2 = extractEspn1x2Odds(c?.odds);
+          const fixtureObj: Record<string, unknown> = {
+            id: `${comp.prefix}_${safeEvId || `${Date.parse(kickoffAt)}`}`.slice(0, 64),
+            matchday: 1,
+            competition: comp.name,
+            leagueCode: comp.code,
+            ...(leagueLogo ? { leagueLogo } : {}),
+            homeTeam: homeTeam.length >= 2 ? homeTeam : 'Home FC',
+            homeShort: sanitizeShortCode(home?.team?.abbreviation, homeTeam),
+            homeColor: sanitizeHexColor(home?.team?.color, '#0F172A'),
+            ...(homeLogo ? { homeLogo } : {}),
+            awayTeam: awayTeam.length >= 2 ? awayTeam : 'Away FC',
+            awayShort: sanitizeShortCode(away?.team?.abbreviation, awayTeam),
+            awayColor: sanitizeHexColor(away?.team?.color, '#0F7A4A'),
+            ...(awayLogo ? { awayLogo } : {}),
+            homeForm: sanitizeFormString(home?.form),
+            awayForm: sanitizeFormString(away?.form),
+            stadium: stadium.length >= 2 ? stadium : comp.name,
+            kickoffAt,
+            status,
+            ...(odds1x2 ? { odds1x2 } : {}),
+          };
+          if (status === 'live') {
+            const hs = Number(readCompetitorScore(home));
+            const as = Number(readCompetitorScore(away));
+            if (Number.isFinite(hs)) fixtureObj.homeScore = Math.max(0, Math.min(20, Math.round(hs)));
+            if (Number.isFinite(as)) fixtureObj.awayScore = Math.max(0, Math.min(20, Math.round(as)));
+          }
+          return fixtureObj;
+        });
+
+        return {
+          fixtures: mapped,
+          meta: {
+            code: comp.code,
+            name: comp.name,
+            logo: leagueLogo,
+            totalUpcoming: futureSorted.length,
+          },
+        };
       }),
     );
 
-    const fixtures = results
-      .flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+    const fulfilled = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+
+    const fixtures = fulfilled
+      .flatMap((r) => r.fixtures)
       .sort((a, b) => Date.parse(String(a.kickoffAt)) - Date.parse(String(b.kickoffAt)));
+    const leagueMeta = fulfilled.map((r) => r.meta);
 
     const payload = {
       fixtures,
+      leagueMeta,
+      hasRealOdds: fixtures.some((f) => Boolean(f.odds1x2)),
       updatedAt: new Date().toISOString(),
     };
     featuredCache = { at: Date.now(), data: payload };
@@ -1964,7 +2145,7 @@ app.post('/api/fixtures/check-results', async (req: Request, res: Response) => {
 
 // ---- Quantitative Prediction Engine, Live ESPN Stats & Bounded Caches ----
 const AI_CACHE_MAX = 100;
-const PERF_CACHE_TTL_MS = 10 * 60 * 1000;
+const PERF_CACHE_TTL_MS = 30 * 60 * 1000;
 const ACCA_CACHE_TTL_MS = 5 * 60 * 1000;
 const HISTORY_CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -2913,7 +3094,9 @@ app.post('/api/payments/initialize', async (req: Request, res: Response) => {
         metadata: {
           uid: caller.uid,
           tier: tier.id,
+          plan: tier.name,
           priceGhs: tier.priceGhs,
+          durationDays: tier.durationDays,
         },
       }),
     });
@@ -3051,6 +3234,98 @@ app.post('/api/payments/verify', async (req: Request, res: Response) => {
   }
 });
 
+// ---- Pay-Per-Unlock Verification (GH₵5 / 500 pesewas, no login required) ----
+app.post('/api/verify-payment', async (req: Request, res: Response) => {
+  const paystackKey = getPaystackKey();
+  if (!paystackKey) {
+    res.status(503).json({
+      verified: false,
+      error: 'PAYSTACK_SECRET_KEY is not configured on this server.',
+    });
+    return;
+  }
+
+  const body = req.body as { reference?: unknown };
+  const reference = typeof body?.reference === 'string' ? body.reference.trim() : '';
+  if (!/^[a-zA-Z0-9_-]{6,120}$/.test(reference)) {
+    res.status(400).json({
+      verified: false,
+      error: 'Invalid Paystack transaction reference.',
+    });
+    return;
+  }
+
+  try {
+    const resp = await fetch(
+      `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+      {
+        headers: { Authorization: `Bearer ${paystackKey}` },
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    const data = (await resp.json()) as {
+      status?: boolean;
+      message?: string;
+      data?: {
+        status?: string;
+        amount?: number;
+        currency?: string;
+        reference?: string;
+      };
+    };
+
+    const tx = data.data;
+    if (!resp.ok || !data.status || !tx) {
+      res.status(402).json({
+        verified: false,
+        error: data.message || 'Transaction could not be confirmed with Paystack.',
+      });
+      return;
+    }
+
+    if (tx.status !== 'success') {
+      res.status(402).json({
+        verified: false,
+        error: `Payment status is "${tx.status || 'incomplete'}". Please complete payment to unlock.`,
+      });
+      return;
+    }
+
+    const verifiedAmount = Number(tx.amount);
+    const allowedAmounts: readonly number[] = ALLOWED_PAYMENT_AMOUNTS_PESEWAS;
+    if (tx.currency !== 'GHS' || !allowedAmounts.includes(verifiedAmount)) {
+      res.status(402).json({
+        verified: false,
+        error: `Invalid payment amount or currency. Received ${tx.currency || 'unknown'} ${tx.amount ?? 0}. Allowed amounts (pesewas): ${allowedAmounts.join(', ')}.`,
+      });
+      return;
+    }
+
+    const durationDays =
+      verifiedAmount === SINGLE_MATCH_UNLOCK.amountPesewas
+        ? SINGLE_MATCH_UNLOCK.durationDays
+        : 7;
+
+    res.json({
+      verified: true,
+      reference: tx.reference || reference,
+      amount: verifiedAmount,
+      currency: 'GHS',
+      durationDays,
+      unlockedUntil: new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000).toISOString(),
+    });
+  } catch (err) {
+    console.error('[VerifyUnlockPayment] Error:', err);
+    const detail = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
+    res.status(502).json({
+      verified: false,
+      error: detail
+        ? `Unable to verify payment with Paystack: ${detail}`
+        : 'Unable to verify payment with Paystack right now.',
+    });
+  }
+});
+
 interface PaidAiAuth {
   isAdmin: boolean;
   activeTier: TierId;
@@ -3161,7 +3436,7 @@ async function authorizePaidAiRequest(
   }
 
   res.status(402).json({
-    error: 'Payment required: Activate Starter (GHS 50), VIP (GHS 300), VVIP (GHS 500), VVVIP (GHS 1,000), or invite a friend to earn free AI credits.',
+    error: `Payment required: Activate Starter (GH₵${PLANS.starter.priceGHS}), ${WEEKLY_PRICE_SUMMARY}, or invite a friend to earn free AI credits.`,
   });
   return null;
 }
@@ -3239,27 +3514,26 @@ app.post('/api/analyze-odds-image', async (req: Request, res: Response) => {
   const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 300) : '';
 
   const promptText = [
-    'Examine this football match and betting odds image carefully.',
-    '1. Extract the home team, away team, competition/league (if visible), and match date/time (if visible).',
-    '2. Extract all visible odds (home win, draw, away win, over/under goals, BTTS / both teams to score). Use empty string "" for any market not shown.',
-    '3. Convert visible 1X2 odds (decimal, fractional, or American) into normalized implied probabilities summing to roughly 100. If odds are missing, estimate balanced football probabilities and state that clearly in analysis.',
-    '4. Predict the single most realistic full-time (90 min) scoreline (integer goals 0..10), plus up to 3 alternative likely scorelines with short 1-line rationales.',
-    '5. Provide a concise, objective 2-3 sentence football analysis explaining why that scoreline fits the odds profile. Do not invent fake statistics.',
-    notes ? `User context note: ${notes}` : '',
+    'Read this football match & betting odds image. Output compact JSON only.',
+    'Extract homeTeam, awayTeam, competition, matchDate, detectedOdds (homeWin, draw, awayWin, overUnder, btts; "" if missing).',
+    'Normalize impliedProbabilities (sum=100). Predict realistic 90-min score (0-8), up to 3 alternativeScores (<=8-word rationale), concise 2-sentence analysis. Do not invent stats.',
+    notes ? `Note: ${notes}` : '',
   ]
     .filter(Boolean)
     .join('\n');
 
   const startedAt = Date.now();
   try {
+    const geminiStartedAt = Date.now();
     const interaction = await ai.interactions.create({
       model: 'gemini-helium',
       store: false,
       generation_config: {
-        thinking_level: 'medium',
+        thinking_level: 'minimal',
+        max_output_tokens: 900,
       },
       system_instruction:
-        'You are a disciplined football analyst for Alpha Odds. Read match and odds screenshots accurately, calculate implied probabilities honestly, and output realistic full-time scoreline predictions in strict JSON. Never claim guaranteed wins.',
+        'Alpha Odds football analyst. Read odds screenshots accurately, return compact strict JSON only, never claim guaranteed wins.',
       input: [
         {
           type: 'image',
@@ -3367,6 +3641,10 @@ app.post('/api/analyze-odds-image', async (req: Request, res: Response) => {
         );
 
     const remainingCredits = consumeAiCredit(paidAuth);
+    const totalMs = Date.now() - startedAt;
+    console.log(
+      `[AnalyzeOdds] gemini=${Date.now() - geminiStartedAt}ms total=${totalMs}ms outputChars=${outputText.length}`,
+    );
     res.json({
       ...parsed,
       impliedProbabilities: normalizedImplied,
@@ -3374,7 +3652,7 @@ app.post('/api/analyze-odds-image', async (req: Request, res: Response) => {
       predictedAwayGoals: Math.max(0, Math.min(8, Math.round(Number(parsed.predictedAwayGoals ?? 1)))),
       ...(vigFree ? { bookmakerMarginPct: vigFree.bookmakerMarginPct } : {}),
       dataSource: vigFree ? 'Vision OCR + Vig-Free Math' : 'Vision OCR',
-      latencyMs: Date.now() - startedAt,
+      latencyMs: totalMs,
       remainingCredits,
     });
   } catch (error) {
@@ -3401,11 +3679,16 @@ app.post('/api/predict-by-performance', async (req: Request, res: Response) => {
     awayTeam?: unknown;
     context?: unknown;
     mode?: unknown;
+    matchDate?: unknown;
   };
 
   const homeTeam = typeof body?.homeTeam === 'string' ? body.homeTeam.trim().slice(0, 60) : '';
   const awayTeam = typeof body?.awayTeam === 'string' ? body.awayTeam.trim().slice(0, 60) : '';
   const context = typeof body?.context === 'string' ? body.context.trim().slice(0, 260) : '';
+  const rawMatchDate = typeof body?.matchDate === 'string' ? body.matchDate.trim().slice(0, 20) : '';
+  const matchDateKey = /^\d{4}-\d{2}-\d{2}$/.test(rawMatchDate)
+    ? rawMatchDate
+    : new Date().toISOString().slice(0, 10);
   const requestedMode: 'fast' | 'deep' = body?.mode === 'deep' ? 'deep' : 'fast';
 
   if (homeTeam.length < 2 || awayTeam.length < 2) {
@@ -3418,13 +3701,16 @@ app.post('/api/predict-by-performance', async (req: Request, res: Response) => {
   }
 
   const startedAt = Date.now();
-  const cacheKey = `${requestedMode}|${normalizeClubKey(homeTeam)}|${normalizeClubKey(awayTeam)}|${context.toLowerCase().slice(0, 80)}`;
+  const cacheKey = `${requestedMode}|${normalizeClubKey(homeTeam)}|${normalizeClubKey(awayTeam)}|${matchDateKey}|${context.toLowerCase().slice(0, 80)}`;
   const cachedResult = getBoundedCache(perfCache, cacheKey, PERF_CACHE_TTL_MS);
   if (cachedResult) {
+    const totalMs = Date.now() - startedAt;
+    console.log(`[PerfPredict] cache=HIT key="${cacheKey}" total=${totalMs}ms`);
+    res.setHeader('X-Prediction-Cache', 'HIT');
     res.json({
       ...cachedResult,
       cached: true,
-      latencyMs: Date.now() - startedAt,
+      latencyMs: totalMs,
       remainingCredits: peekRemainingCredits(paidAuth),
     });
     return;
@@ -3487,6 +3773,7 @@ app.post('/api/predict-by-performance', async (req: Request, res: Response) => {
     let inflight = perfInFlight.get(cacheKey);
     if (!inflight) {
       inflight = (async () => {
+        const espnStartedAt = Date.now();
         const neutralVenue = /\bneutral\b/i.test(context);
         const contextNeedsWeb = /\b(injur|suspend|lineup|xi|manager|sack|weather|derby|ban)\b/i.test(context);
 
@@ -3495,118 +3782,172 @@ app.post('/api/predict-by-performance', async (req: Request, res: Response) => {
           fetchVerifiedTeamStats(homeTeam, 8),
           fetchVerifiedTeamStats(awayTeam, 8),
         ]);
+        const espnMs = Date.now() - espnStartedAt;
+
+        const quantStartedAt = Date.now();
         const hasVerifiedBoth = Boolean(
           homeStats && awayStats && homeStats.recentMatches.length >= 3 && awayStats.recentMatches.length >= 3,
         );
         const quantModel = hasVerifiedBoth && homeStats && awayStats
           ? computeMatchQuantModel(homeStats, awayStats, { neutralVenue })
           : null;
+        const quantMs = Date.now() - quantStartedAt;
 
         const useWebSearch = requestedMode === 'deep' || !hasVerifiedBoth || contextNeedsWeb;
         const effectiveMode: 'fast' | 'deep' = useWebSearch ? 'deep' : 'fast';
+        const selectedModel = useWebSearch ? 'gemini-helium' : 'gemini-3.5-flash-lite';
+        const selectedThinking = 'minimal' as const;
+
+        const compactStats = (s: VerifiedTeamStats) =>
+          `${s.team.name} (${s.team.leagueName}${s.standingRank ? ` #${s.standingRank}` : ''}): form ${s.recentForm} ${s.wins}W-${s.draws}D-${s.losses}L GF${s.goalsScored}/GA${s.goalsConceded} avg${s.avgGoalsFor}/${s.avgGoalsAgainst} atk${s.attackRating} def${s.defenseRating}`;
 
         const verifiedBlock: string[] = [];
-        if (homeStats) verifiedBlock.push(summarizeVerifiedStats(homeStats));
-        if (awayStats) verifiedBlock.push(summarizeVerifiedStats(awayStats));
+        if (homeStats) verifiedBlock.push(compactStats(homeStats));
+        if (awayStats) verifiedBlock.push(compactStats(awayStats));
         if (quantModel && homeStats && awayStats) {
           verifiedBlock.push(
-            `Recency-weighted Poisson xG model${neutralVenue ? ' (neutral venue)' : ' (home advantage included)'}: ${homeStats.team.name} ${quantModel.expectedGoals.home} xG vs ${awayStats.team.name} ${quantModel.expectedGoals.away} xG | 1X2: ${quantModel.probabilities.homePct}%/${quantModel.probabilities.drawPct}%/${quantModel.probabilities.awayPct}% | BTTS: ${quantModel.bttsPct}% | Over 2.5: ${quantModel.over25Pct}% | Most likely scores: ${quantModel.topScores.map((s) => `${s.score} (${s.pct}%)`).join(', ')}.`,
+            `xG${neutralVenue ? '(N)' : '(H)'}: ${quantModel.expectedGoals.home}-${quantModel.expectedGoals.away} | 1X2:${quantModel.probabilities.homePct}/${quantModel.probabilities.drawPct}/${quantModel.probabilities.awayPct} | BTTS:${quantModel.bttsPct}% | O2.5:${quantModel.over25Pct}% | Top:${quantModel.topScores.slice(0, 3).map((s) => `${s.score}(${s.pct}%)`).join(',')}`,
           );
         }
 
-        const promptText = [
-          useWebSearch
-            ? `Use Google Search to scout current news, injuries, suspensions, head-to-head history, and latest official football results for BOTH ${homeTeam} (home) and ${awayTeam} (away).`
-            : `Analyze the upcoming match between ${homeTeam} (home) and ${awayTeam} (away) strictly using the verified live ESPN statistics and Poisson xG model below.`,
-          verifiedBlock.length > 0
-            ? `Verified live data & mathematical baseline (anchor your numbers and recentMatches strictly to this):\n${verifiedBlock.join('\n')}`
-            : '',
-          '1. Return accurate recent performance totals and up to 6 recent completed matches per team (from verified data when provided).',
-          '2. Anchor probabilities closely to the Poisson xG baseline while adjusting modestly for head-to-head edge, venue, or confirmed injuries/suspensions (if Deep Scout search finds them). Probabilities MUST sum to 100.',
-          '3. Predict the single most realistic full-time (90 min) scoreline (integer goals 0..8), up to 3 alternative realistic scorelines with crisp 1-line rationales, and 3-5 concise key factors.',
-          '4. Never fabricate matches, dates, or statistics. If recent data is sparse for a smaller team, state that honestly and lower confidence.',
-          context ? `Additional match context / venue note: ${context}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n');
+        const deriveMomentum = (s: VerifiedTeamStats): string => {
+          const pts = s.wins * 3 + s.draws;
+          const maxPts = Math.max(1, s.recentMatches.length * 3);
+          const ratio = pts / maxPts;
+          if (ratio >= 0.72) return 'Very Strong';
+          if (ratio >= 0.55) return 'Strong';
+          if (ratio >= 0.38) return 'Steady';
+          return 'Poor';
+        };
 
-        const interaction = await ai.interactions.create({
-          model: 'gemini-helium',
-          store: false,
-          generation_config: {
-            thinking_level: useWebSearch ? 'medium' : 'low',
-          },
-          ...(useWebSearch ? { tools: [{ type: 'google_search' }] } : {}),
-          system_instruction:
-            'You are Alpha Odds’ chief football performance analyst. Combine verified match stats, recency-weighted Poisson expected goals (xG), and tactical context into disciplined, evidence-based full-time scoreline projections in strict JSON. Never claim guaranteed wins.',
-          input: promptText,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                homeTeam: { type: 'string' },
-                awayTeam: { type: 'string' },
-                competition: { type: 'string' },
-                predictedHomeGoals: { type: 'integer' },
-                predictedAwayGoals: { type: 'integer' },
-                confidence: { type: 'string', enum: ['Low', 'Medium', 'High'] },
-                recommendedPick: { type: 'string' },
-                probabilities: {
-                  type: 'object',
-                  properties: {
-                    homePct: { type: 'integer' },
-                    drawPct: { type: 'integer' },
-                    awayPct: { type: 'integer' },
-                  },
-                  required: ['homePct', 'drawPct', 'awayPct'],
-                },
-                alternativeScores: {
-                  type: 'array',
-                  items: {
+        let outputText: string | undefined;
+        let sources: Array<{ title: string; url: string }> = [];
+        const geminiStartedAt = Date.now();
+
+        if (hasVerifiedBoth && homeStats && awayStats) {
+          // Fast path: ESPN already supplies all 12 recentMatches & team totals, so request ONLY compact tactical JSON
+          const compactPrompt = [
+            `${homeStats.team.name}(H) vs ${awayStats.team.name}(A).`,
+            verifiedBlock.join('\n'),
+            useWebSearch ? 'Use 1 brief search for key injuries/team news only.' : '',
+            context ? `Context:${context}` : '',
+            'Return minified JSON only (no markdown): {"predictedHomeGoals":int,"predictedAwayGoals":int,"confidence":"Low|Medium|High","recommendedPick":str,"probabilities":{"homePct":int,"drawPct":int,"awayPct":int},"alternativeScores":[{"score":str,"rationale":str}],"keyFactors":[str],"analysis":str,"homeMomentum":str,"awayMomentum":str,"headToHeadSummary":str}',
+            'Rules: sum=100 anchored to xG, goals 0-6, 3 alt scores w/ <=8-word rationale, 3-4 short keyFactors, 2-sentence analysis, 1-2 word momentum, 1-sentence H2H.',
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+          const interaction = await ai.interactions.create({
+            model: selectedModel,
+            store: false,
+            generation_config: {
+              thinking_level: selectedThinking,
+              max_output_tokens: useWebSearch ? 1000 : 700,
+            },
+            ...(useWebSearch ? { tools: [{ type: 'google_search' }] } : {}),
+            system_instruction:
+              'Alpha Odds analyst. Return minified JSON only, concise wording, no markdown, never claim guaranteed wins.',
+            input: compactPrompt,
+          });
+          outputText = interaction.output_text;
+          if (useWebSearch) {
+            sources = extractSources(interaction as { steps?: unknown[] });
+          }
+        } else {
+          // Fallback full search path when one or both teams are missing from ESPN directory
+          const promptText = [
+            `Search latest results & news for ${homeTeam}(H) vs ${awayTeam}(A).`,
+            verifiedBlock.length > 0 ? verifiedBlock.join('\n') : '',
+            context ? `Context:${context}` : '',
+            'Compact JSON only: up to 6 recentMatches per team, probabilities sum=100, goals 0-6, 3 alt scores (<=8-word rationale), 3-4 short keyFactors, 2-sentence analysis. Do not fabricate stats.',
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+          const interaction = await ai.interactions.create({
+            model: 'gemini-helium',
+            store: false,
+            generation_config: {
+              thinking_level: 'minimal',
+              max_output_tokens: 1600,
+            },
+            tools: [{ type: 'google_search' }],
+            system_instruction:
+              'Alpha Odds analyst. Return compact strict JSON only, concise wording, never claim guaranteed wins.',
+            input: promptText,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  homeTeam: { type: 'string' },
+                  awayTeam: { type: 'string' },
+                  competition: { type: 'string' },
+                  predictedHomeGoals: { type: 'integer' },
+                  predictedAwayGoals: { type: 'integer' },
+                  confidence: { type: 'string', enum: ['Low', 'Medium', 'High'] },
+                  recommendedPick: { type: 'string' },
+                  probabilities: {
                     type: 'object',
                     properties: {
-                      score: { type: 'string' },
-                      rationale: { type: 'string' },
+                      homePct: { type: 'integer' },
+                      drawPct: { type: 'integer' },
+                      awayPct: { type: 'integer' },
                     },
-                    required: ['score', 'rationale'],
+                    required: ['homePct', 'drawPct', 'awayPct'],
                   },
+                  alternativeScores: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        score: { type: 'string' },
+                        rationale: { type: 'string' },
+                      },
+                      required: ['score', 'rationale'],
+                    },
+                  },
+                  keyFactors: {
+                    type: 'array',
+                    items: { type: 'string' },
+                  },
+                  analysis: { type: 'string' },
+                  homePerformance: teamPerfSchema,
+                  awayPerformance: teamPerfSchema,
+                  headToHeadSummary: { type: 'string' },
                 },
-                keyFactors: {
-                  type: 'array',
-                  items: { type: 'string' },
-                },
-                analysis: { type: 'string' },
-                homePerformance: teamPerfSchema,
-                awayPerformance: teamPerfSchema,
-                headToHeadSummary: { type: 'string' },
+                required: [
+                  'homeTeam',
+                  'awayTeam',
+                  'competition',
+                  'predictedHomeGoals',
+                  'predictedAwayGoals',
+                  'confidence',
+                  'recommendedPick',
+                  'probabilities',
+                  'alternativeScores',
+                  'keyFactors',
+                  'analysis',
+                  'homePerformance',
+                  'awayPerformance',
+                  'headToHeadSummary',
+                ],
               },
-              required: [
-                'homeTeam',
-                'awayTeam',
-                'competition',
-                'predictedHomeGoals',
-                'predictedAwayGoals',
-                'confidence',
-                'recommendedPick',
-                'probabilities',
-                'alternativeScores',
-                'keyFactors',
-                'analysis',
-                'homePerformance',
-                'awayPerformance',
-                'headToHeadSummary',
-              ],
             },
-          },
-        });
+          });
+          outputText = interaction.output_text;
+          sources = extractSources(interaction as { steps?: unknown[] });
+        }
 
-        const outputText = interaction.output_text;
+        const geminiMs = Date.now() - geminiStartedAt;
+        console.log(
+          `[PerfPredict] espnStats=${espnMs}ms quant=${quantMs}ms gemini=${geminiMs}ms model=${selectedModel} thinking=${selectedThinking} useWebSearch=${useWebSearch} hasVerifiedBoth=${hasVerifiedBoth} mode=${effectiveMode} outputChars=${(outputText || '').length}`,
+        );
+
         if (!outputText) return null;
 
         const parsed = extractJsonObject(outputText) as Record<string, unknown>;
-        const sources = useWebSearch ? extractSources(interaction as { steps?: unknown[] }) : [];
 
         const rawProbs =
           parsed.probabilities && typeof parsed.probabilities === 'object'
@@ -3624,10 +3965,17 @@ app.post('/api/predict-by-performance', async (req: Request, res: Response) => {
         const mergeVerifiedTeam = (
           aiPerf: unknown,
           verified: VerifiedTeamStats | null,
+          momentumOverride?: unknown,
         ): Record<string, unknown> => {
           const base =
             aiPerf && typeof aiPerf === 'object' ? { ...(aiPerf as Record<string, unknown>) } : {};
           if (!verified) return base;
+          const momentumText =
+            typeof momentumOverride === 'string' && momentumOverride.trim()
+              ? momentumOverride.trim()
+              : typeof base.momentum === 'string' && base.momentum.trim()
+                ? base.momentum.trim()
+                : deriveMomentum(verified);
           return {
             ...base,
             team: verified.team.name,
@@ -3644,6 +3992,7 @@ app.post('/api/predict-by-performance', async (req: Request, res: Response) => {
             avgGoalsAgainst: verified.avgGoalsAgainst,
             attackRating: verified.attackRating,
             defenseRating: verified.defenseRating,
+            momentum: momentumText,
             recentMatches: verified.recentMatches.slice(0, 6).map((m) => ({
               date: m.date,
               opponent: m.opponent,
@@ -3660,10 +4009,20 @@ app.post('/api/predict-by-performance', async (req: Request, res: Response) => {
             : 'Live ESPN + Poisson xG'
           : 'Web Scout';
 
+        const defaultCompetition =
+          homeStats?.team.leagueName && awayStats?.team.leagueName
+            ? homeStats.team.leagueName === awayStats.team.leagueName
+              ? homeStats.team.leagueName
+              : `${homeStats.team.leagueName} vs ${awayStats.team.leagueName}`
+            : String(parsed.competition || 'International / Club Friendly');
+
+        const { homeMomentum, awayMomentum, ...restParsed } = parsed;
+
         const payload: Record<string, unknown> = {
-          ...parsed,
+          ...restParsed,
           homeTeam: homeStats?.team.name || String(parsed.homeTeam || homeTeam),
           awayTeam: awayStats?.team.name || String(parsed.awayTeam || awayTeam),
+          competition: String(parsed.competition || defaultCompetition),
           predictedHomeGoals: Math.max(
             0,
             Math.min(8, Math.round(Number(parsed.predictedHomeGoals ?? quantModel?.predictedHomeGoals ?? 1))),
@@ -3673,8 +4032,8 @@ app.post('/api/predict-by-performance', async (req: Request, res: Response) => {
             Math.min(8, Math.round(Number(parsed.predictedAwayGoals ?? quantModel?.predictedAwayGoals ?? 1))),
           ),
           probabilities: normalizedProbs,
-          homePerformance: mergeVerifiedTeam(parsed.homePerformance, homeStats),
-          awayPerformance: mergeVerifiedTeam(parsed.awayPerformance, awayStats),
+          homePerformance: mergeVerifiedTeam(parsed.homePerformance, homeStats, homeMomentum),
+          awayPerformance: mergeVerifiedTeam(parsed.awayPerformance, awayStats, awayMomentum),
           ...(quantModel
             ? {
                 expectedGoals: quantModel.expectedGoals,
@@ -3703,10 +4062,13 @@ app.post('/api/predict-by-performance', async (req: Request, res: Response) => {
     }
 
     const remainingCredits = consumeAiCredit(paidAuth);
+    const totalMs = Date.now() - startedAt;
+    console.log(`[PerfPredict] cache=MISS key="${cacheKey}" total=${totalMs}ms`);
+    res.setHeader('X-Prediction-Cache', 'MISS');
     res.json({
       ...resultPayload,
       cached: false,
-      latencyMs: Date.now() - startedAt,
+      latencyMs: totalMs,
       remainingCredits,
     });
   } catch (error) {
@@ -4168,7 +4530,7 @@ async function authorizeVvvipRequest(
   if (!paidAuth) return null;
   if (!paidAuth.isAdmin && paidAuth.activeTier !== 'vvvip') {
     res.status(403).json({
-      error: 'Instant Virtuals History Lab is exclusive to VVVIP (GHS 1,000) members.',
+      error: `Instant Virtuals History Lab is exclusive to VVVIP (GH₵${PLANS.vvvip.priceGHS}/week) members.`,
     });
     return null;
   }
@@ -4634,7 +4996,7 @@ app.post('/api/support/chat', async (req: Request, res: Response) => {
         'Always respond in clear, plain English in 2 to 4 short sentences (no jargon, no hype, no robotic disclaimers). Be respectful and patient if the user is confused or frustrated.',
         'FACTS YOU MUST STICK TO (never invent features, prices, phone numbers, emails, or guarantees):',
         '- Free features: Daily Live Scores (refreshes every 45s), League Standings, Team Search & Match History, Official Match Highlights, Free Matchday Pick Competition & Leaderboard, Mini-Leagues, Daily AI Pick of the Day, Favorite Teams star pinning, Goal Alert Sound toggle (top header), Crowd Consensus bars, Value Alert badges (when crowd and AI disagree), and Referral Credits (invite a friend to earn a free AI credit).',
-        '- Paid Plans (GHS): Starter = GHS 50 (5 AI analyses, 7 days). VIP = GHS 300 (15 AI analyses, 30 days). VVIP = GHS 500 (40 AI analyses, 30 days). VVVIP = GHS 1,000 (Unlimited AI analyses, 30 days, plus exclusive Instant Virtuals History Lab).',
+        `- Paid Plans (GHS): Starter = GH₵${PLANS.starter.priceGHS} (5 AI analyses, ${PLANS.starter.durationDays} days). VIP = GH₵${PLANS.vip.priceGHS}/week (15 AI analyses, ${PLANS.vip.durationDays} days). VVIP = GH₵${PLANS.vvip.priceGHS}/week (40 AI analyses, ${PLANS.vvip.durationDays} days). VVVIP = GH₵${PLANS.vvvip.priceGHS}/week (Unlimited AI analyses, ${PLANS.vvvip.durationDays} days, plus exclusive Instant Virtuals History Lab). Single-match unlock = GH₵${SINGLE_MATCH_UNLOCK.priceGHS} (24-hour access).`,
         paystackReady
           ? '- Payments: Both instant Paystack checkout (Mobile Money/Card) and manual Mobile Money transfer verification in the Plans section are available.'
           : '- Payments: Manual Mobile Money transfer is active right now — users send payment to the account shown in Plans, submit the transfer reference, and wait for admin approval to unlock their plan.',

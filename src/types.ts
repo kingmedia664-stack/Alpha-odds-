@@ -1,3 +1,5 @@
+import { PLANS } from './config/plans';
+
 export const ADMIN_EMAIL = 'kingmedia664@gmail.com';
 
 export type Competition =
@@ -42,16 +44,34 @@ export interface LeaderboardEntry {
   updatedAt?: unknown;
 }
 
+export interface FixtureOdds1x2 {
+  home: string;
+  draw: string;
+  away: string;
+  provider?: string;
+}
+
+export interface FeaturedLeagueMeta {
+  code: string;
+  name: Competition;
+  logo: string;
+  totalUpcoming: number;
+}
+
 export interface Fixture {
   id: string;
   matchday: number;
   competition: Competition;
+  leagueCode?: string;
+  leagueLogo?: string;
   homeTeam: string;
   homeShort: string;
   homeColor: string;
+  homeLogo?: string;
   awayTeam: string;
   awayShort: string;
   awayColor: string;
+  awayLogo?: string;
   homeForm: string;
   awayForm: string;
   stadium: string;
@@ -59,6 +79,7 @@ export interface Fixture {
   status: FixtureStatus;
   homeScore?: number;
   awayScore?: number;
+  odds1x2?: FixtureOdds1x2;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -238,11 +259,11 @@ export interface PlanDefinition {
 export const PLAN_TIERS: PlanDefinition[] = [
   {
     id: 'starter',
-    name: 'Starter',
-    priceGhs: 50,
+    name: PLANS.starter.name,
+    priceGhs: PLANS.starter.priceGHS,
     creditsLabel: '5 score analyses',
-    creditsTotal: 5,
-    durationDays: 7,
+    creditsTotal: PLANS.starter.creditsTotal,
+    durationDays: PLANS.starter.durationDays,
     badge: '7-day trial',
     summary: 'Low-cost weekend pass to test both AI predictors live.',
     features: [
@@ -254,48 +275,48 @@ export const PLAN_TIERS: PlanDefinition[] = [
   },
   {
     id: 'vip',
-    name: 'VIP',
-    priceGhs: 300,
+    name: PLANS.vip.name,
+    priceGhs: PLANS.vip.priceGHS,
     creditsLabel: '15 score analyses',
-    creditsTotal: 15,
-    durationDays: 30,
+    creditsTotal: PLANS.vip.creditsTotal,
+    durationDays: PLANS.vip.durationDays,
     summary: 'For regular weekend slates and key fixtures.',
     features: [
       '15 AI score predictions (Performance + Odds Image)',
       'Full-time scoreline & probability breakdown',
       '3 alternative scorelines per match',
-      '30-day access window',
+      '7-day access window',
     ],
   },
   {
     id: 'vvip',
-    name: 'VVIP',
-    priceGhs: 500,
+    name: PLANS.vvip.name,
+    priceGhs: PLANS.vvip.priceGHS,
     creditsLabel: '40 score analyses',
-    creditsTotal: 40,
-    durationDays: 30,
+    creditsTotal: PLANS.vvip.creditsTotal,
+    durationDays: PLANS.vvip.durationDays,
     summary: 'For multi-league coverage across every round.',
     features: [
       '40 AI score predictions (Fast Live xG + Deep Scout)',
       'Worldwide team scouting & live form ratings',
       'AI Accumulator Builder & Odds Image Analyzer',
-      '30-day access window',
+      '7-day access window',
     ],
   },
   {
     id: 'vvvip',
-    name: 'VVVIP',
-    priceGhs: 1000,
+    name: PLANS.vvvip.name,
+    priceGhs: PLANS.vvvip.priceGHS,
     creditsLabel: 'Unlimited analyses',
-    creditsTotal: 9999,
-    durationDays: 30,
-    summary: 'For full-season access without analysis caps.',
+    creditsTotal: PLANS.vvvip.creditsTotal,
+    durationDays: PLANS.vvvip.durationDays,
+    summary: 'For weekly all-access without analysis caps.',
     features: [
       'Unlimited Fast Live xG & Deep Scout predictions',
       'Exclusive Instant Virtuals History Lab (OCR + Variance)',
       'AI Accumulator Builder & Odds Screenshot Analyzer',
       'All leagues, cups, and national teams worldwide',
-      '30-day access window',
+      '7-day access window',
     ],
   },
 ];
@@ -338,6 +359,12 @@ export interface PaymentRequest {
   updatedAt?: unknown;
 }
 
+export interface LiveMatchQuickStats {
+  possession?: { home: number; away: number };
+  shotsOnTarget?: { home: number; away: number };
+  fouls?: { home: number; away: number };
+}
+
 export interface LiveMatch {
   id: string;
   leagueCode: string;
@@ -354,6 +381,7 @@ export interface LiveMatch {
   venue: string;
   broadcasts: string[];
   matchUrl: string;
+  stats?: LiveMatchQuickStats;
 }
 
 export interface TeamDirectoryEntry {

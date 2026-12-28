@@ -53,6 +53,7 @@ import { Header } from './components/Header';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AlphaOddsGuideVideo } from './components/AlphaOddsGuideVideo';
 import { KickoffHeroSection } from './components/KickoffHeroSection';
+import { FeaturedMatchesSection } from './components/FeaturedMatchesSection';
 import { FixtureCard } from './components/FixtureCard';
 import { LeaderboardSection } from './components/LeaderboardSection';
 import { MyPicksSection } from './components/MyPicksSection';
@@ -78,6 +79,7 @@ import {
   type DailyAiPick,
   type DraftPick,
   type Entitlement,
+  type FeaturedLeagueMeta,
   type Fixture,
   type LeaderboardEntry,
   type LiveStream,
@@ -102,6 +104,8 @@ function AlphaOddsApp() {
   const [liveStreams, setLiveStreams] = useState<LiveStream[]>([]);
   const [requestedLiveTab, setRequestedLiveTab] = useState<{
     tab: 'scores' | 'standings' | 'teams' | 'videos';
+    leagueCode?: string;
+    dayOffset?: number;
     nonce: number;
   } | null>(null);
 
@@ -131,6 +135,7 @@ function AlphaOddsApp() {
 
   const [dbFixtures, setDbFixtures] = useState<Fixture[]>([]);
   const [liveFixtures, setLiveFixtures] = useState<Fixture[]>([]);
+  const [featuredLeagueMeta, setFeaturedLeagueMeta] = useState<FeaturedLeagueMeta[]>([]);
   const [liveFixturesLoading, setLiveFixturesLoading] = useState(true);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [boardLoading, setBoardLoading] = useState(true);
@@ -352,9 +357,12 @@ function AlphaOddsApp() {
     void loadPublicData();
     void fetch('/api/featured-fixtures')
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { fixtures?: Fixture[] } | null) => {
+      .then((data: { fixtures?: Fixture[]; leagueMeta?: FeaturedLeagueMeta[] } | null) => {
         if (data && Array.isArray(data.fixtures)) {
           setLiveFixtures(data.fixtures);
+        }
+        if (data && Array.isArray(data.leagueMeta)) {
+          setFeaturedLeagueMeta(data.leagueMeta);
         }
       })
       .catch(() => {})
@@ -936,6 +944,40 @@ function AlphaOddsApp() {
           }}
         />
 
+        {/* Featured Matches carousel with top-league chip filters, real 1X2 odds & AI Lab jump */}
+        <FeaturedMatchesSection
+          fixtures={liveFixtures}
+          leagueMeta={featuredLeagueMeta}
+          loading={liveFixturesLoading}
+          onPredictMatch={(home, away) => {
+            setPerformanceLookup({ homeTeam: home, awayTeam: away, nonce: Date.now() });
+            document.getElementById('ai-lab')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          onMoreEvents={(leagueCode, firstKickoffAt) => {
+            let dayOffset: number | undefined;
+            if (firstKickoffAt) {
+              const targetTs = Date.parse(firstKickoffAt);
+              if (Number.isFinite(targetTs)) {
+                const target = new Date(targetTs);
+                const now = new Date();
+                const tDay = new Date(target.getFullYear(), target.getMonth(), target.getDate());
+                const cDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+                const diffDays = Math.round((tDay.getTime() - cDay.getTime()) / (24 * 60 * 60 * 1000));
+                if (diffDays >= -1 && diffDays <= 3) {
+                  dayOffset = diffDays;
+                }
+              }
+            }
+            setRequestedLiveTab({
+              tab: 'scores',
+              leagueCode,
+              ...(dayOffset !== undefined ? { dayOffset } : {}),
+              nonce: Date.now(),
+            });
+            document.getElementById('live')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+        />
+
         {/* Daily Live Scores, Standings, Global Team Search, Live Streams & Official Highlights */}
         <LiveCenterSection
           requestedTab={requestedLiveTab}
@@ -1233,7 +1275,7 @@ function AlphaOddsApp() {
           onSignIn={() => void handleSignIn()}
         />
 
-        {/* Paid Tiers: Starter (GHS 50), VIP (GHS 300), VVIP (GHS 500), VVVIP (GHS 1,000) */}
+        {/* Paid Tiers: Starter (GHS 50), VIP (GH₵20/wk), VVIP (GH₵50/wk), VVVIP (GH₵100/wk) */}
         <PlansSection
           user={user}
           isAdmin={adminUser}

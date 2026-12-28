@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Check, ChevronDown, ExternalLink, Loader2, X } from 'lucide-react';
 import { ReferralRewardsCard } from './ReferralRewardsCard';
+import { PLANS } from '../config/plans';
 import {
   PLAN_TIERS,
   type Entitlement,
@@ -308,10 +309,18 @@ export function PlansSection({
               <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
                 <th className="py-3 pl-5 pr-3 text-left">Feature</th>
                 <th className="py-3 px-3 text-center">Free</th>
-                <th className="py-3 px-3 text-center text-[#0A7B48] dark:text-emerald-400 font-semibold">Starter (GHS 50)</th>
-                <th className="py-3 px-3 text-center">VIP (GHS 300)</th>
-                <th className="py-3 px-3 text-center text-[#0F7A4A] dark:text-emerald-400 font-semibold">VVIP (GHS 500)</th>
-                <th className="py-3 pl-3 pr-5 text-center">VVVIP (GHS 1,000)</th>
+                <th className="py-3 px-3 text-center text-[#0A7B48] dark:text-emerald-400 font-semibold">
+                  {PLANS.starter.name} (GH₵{PLANS.starter.priceGHS})
+                </th>
+                <th className="py-3 px-3 text-center">
+                  {PLANS.vip.name} (GH₵{PLANS.vip.priceGHS}/wk)
+                </th>
+                <th className="py-3 px-3 text-center text-[#0F7A4A] dark:text-emerald-400 font-semibold">
+                  {PLANS.vvip.name} (GH₵{PLANS.vvip.priceGHS}/wk)
+                </th>
+                <th className="py-3 pl-3 pr-5 text-center">
+                  {PLANS.vvvip.name} (GH₵{PLANS.vvvip.priceGHS}/wk)
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
@@ -358,10 +367,18 @@ export function PlansSection({
               <tr>
                 <td className="py-3 pl-5 pr-3 font-medium text-slate-900 dark:text-slate-100">Access Window</td>
                 <td className="py-3 px-3 text-center text-slate-500 dark:text-slate-400">Always free</td>
-                <td className="py-3 px-3 text-center font-[family-name:var(--font-mono)] text-slate-700 dark:text-slate-300 tabular-nums">7 days</td>
-                <td className="py-3 px-3 text-center font-[family-name:var(--font-mono)] text-slate-700 dark:text-slate-300 tabular-nums">30 days</td>
-                <td className="py-3 px-3 text-center font-[family-name:var(--font-mono)] text-slate-700 dark:text-slate-300 tabular-nums">30 days</td>
-                <td className="py-3 pl-3 pr-5 text-center font-[family-name:var(--font-mono)] text-slate-700 dark:text-slate-300 tabular-nums">30 days</td>
+                <td className="py-3 px-3 text-center font-[family-name:var(--font-mono)] text-slate-700 dark:text-slate-300 tabular-nums">
+                  {PLANS.starter.durationDays} days
+                </td>
+                <td className="py-3 px-3 text-center font-[family-name:var(--font-mono)] text-slate-700 dark:text-slate-300 tabular-nums">
+                  {PLANS.vip.durationDays} days
+                </td>
+                <td className="py-3 px-3 text-center font-[family-name:var(--font-mono)] text-slate-700 dark:text-slate-300 tabular-nums">
+                  {PLANS.vvip.durationDays} days
+                </td>
+                <td className="py-3 pl-3 pr-5 text-center font-[family-name:var(--font-mono)] text-slate-700 dark:text-slate-300 tabular-nums">
+                  {PLANS.vvvip.durationDays} days
+                </td>
               </tr>
             </tbody>
           </table>

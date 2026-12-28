@@ -147,6 +147,12 @@
   status = 200
   force = true
 
+[[redirects]]
+  from = "/api/verify-payment"
+  to = "/.netlify/functions/verify-payment"
+  status = 200
+  force = true
+
 # ---- SPA Fallback (must stay LAST) ----
 
 [[redirects]]

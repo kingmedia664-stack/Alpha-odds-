@@ -243,9 +243,9 @@ service cloud.firestore {
 
     function isValidTierPrice(tier, amountGhs) {
       return (tier == 'starter' && amountGhs == 50)
-        || (tier == 'vip' && amountGhs == 300)
-        || (tier == 'vvip' && amountGhs == 500)
-        || (tier == 'vvvip' && amountGhs == 1000);
+        || (tier == 'vip' && amountGhs == 20)
+        || (tier == 'vvip' && amountGhs == 50)
+        || (tier == 'vvvip' && amountGhs == 100);
     }
 
     function isValidInviteCode(code) {
