@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Play, Target } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Play, Target } from 'lucide-react';
 import { ClubShield } from './ClubShield';
+import { AFFILIATE_LINKS } from '../config/affiliates';
 import { formatKickoff } from '../lib/scoring';
 import type { Fixture } from '../types';
 
@@ -157,12 +158,22 @@ export function KickoffHeroSection({
                 AI Predictor
               </a>
               <a
+                href={AFFILIATE_LINKS.betway}
+                target="_blank"
+                rel="noopener noreferrer sponsored"
+                className="px-4 py-2 min-h-[38px] inline-flex items-center justify-center gap-1.5 text-xs font-bold uppercase tracking-wide text-white bg-[#009944] hover:bg-[#007D37] rounded-sm transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-emerald-400"
+              >
+                <span>Join Betway Ghana</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
+              <a
                 href="#track-record"
                 className="px-2 py-2 text-xs font-semibold text-[#FF668A] hover:text-white underline underline-offset-4 transition-colors whitespace-nowrap"
               >
                 Free Daily Pick
               </a>
             </div>
+            <p className="text-[11px] text-white/55">18+ | Bet responsibly</p>
           </div>
 
           {/* Right: Compact Featured Match ticker box */}

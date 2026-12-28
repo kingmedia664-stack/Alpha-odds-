@@ -398,6 +398,7 @@ const LEAGUE_META: Array<{ code: string; name: string }> = [
   { code: 'usa.1', name: 'MLS' },
   { code: 'bra.1', name: 'Brasileirao' },
   { code: 'ksa.1', name: 'Saudi Pro League' },
+  { code: 'gha.1', name: 'Ghana Premier League' },
   { code: 'fifa.world', name: 'International' },
 ];
 const LEAGUE_NAME_BY_CODE = new Map(LEAGUE_META.map((l) => [l.code, l.name]));
@@ -652,6 +653,7 @@ interface QuickMatchStats {
   possession?: { home: number; away: number };
   shotsOnTarget?: { home: number; away: number };
   fouls?: { home: number; away: number };
+  corners?: { home: number; away: number };
 }
 
 function readStatNum(
@@ -689,6 +691,12 @@ function extractQuickMatchStats(
   const aFouls = readStatNum(awayStats, 'foulsCommitted');
   if (hFouls !== null && aFouls !== null) {
     result.fouls = { home: Math.round(hFouls), away: Math.round(aFouls) };
+  }
+
+  const hCorners = readStatNum(homeStats, 'wonCorners');
+  const aCorners = readStatNum(awayStats, 'wonCorners');
+  if (hCorners !== null && aCorners !== null) {
+    result.corners = { home: Math.round(hCorners), away: Math.round(aCorners) };
   }
 
   return Object.keys(result).length > 0 ? result : undefined;
@@ -876,9 +884,47 @@ app.get('/api/teams/:league/:id/schedule', async (req: Request, res: Response) =
   }
 });
 
-// ---- Live Daily Scores Across Major Leagues (auto-cached 30s) ----
+// ---- Live Daily Scores Across Major Leagues (auto-cached 60s live / 120s idle + dedup) ----
 const SCOREBOARD_LEAGUES = LEAGUE_META.filter((l) => l.code !== 'fifa.world');
-const scoreboardCache = new Map<string, { at: number; data: unknown }>();
+interface ScoreboardPayload {
+  matches: Array<{
+    id: string;
+    leagueCode: string;
+    leagueName: string;
+    homeTeam: string;
+    homeLogo: string;
+    homeScore: string;
+    awayTeam: string;
+    awayLogo: string;
+    awayScore: string;
+    kickoffAt: string;
+    state: 'pre' | 'in' | 'post';
+    statusDetail: string;
+    venue: string;
+    broadcasts: string[];
+    matchUrl: string;
+    stats?: ReturnType<typeof extractQuickMatchStats>;
+  }>;
+  updatedAt: string;
+  leagues: typeof SCOREBOARD_LEAGUES;
+  requestedDate: string;
+  nextAvailableDate: string;
+}
+const scoreboardCache = new Map<string, { at: number; ttlMs: number; data: ScoreboardPayload }>();
+const scoreboardInFlight = new Map<
+  string,
+  Promise<{ status: number; retryAfterSec?: number; payload?: ScoreboardPayload; error?: string }>
+>();
+
+function setScoreboardCacheEntry(key: string, data: ScoreboardPayload) {
+  const hasLive = data.matches.some((m) => m.state === 'in');
+  const ttlMs = hasLive ? 60 * 1000 : 120 * 1000;
+  scoreboardCache.set(key, { at: Date.now(), ttlMs, data });
+  if (scoreboardCache.size > 40) {
+    const oldestKey = scoreboardCache.keys().next().value;
+    if (oldestKey !== undefined) scoreboardCache.delete(oldestKey);
+  }
+}
 
 app.get('/api/live-scores', async (req: Request, res: Response) => {
   const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
@@ -891,150 +937,205 @@ app.get('/api/live-scores', async (req: Request, res: Response) => {
 
   const cacheKey = `${rawLeague}:${dateParam || 'today'}`;
   const cached = scoreboardCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < 30 * 1000) {
+  if (cached && Date.now() - cached.at < cached.ttlMs) {
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json(cached.data);
     return;
   }
 
-  try {
-    const queryStr = dateParam ? `?dates=${encodeURIComponent(dateParam)}` : '';
-    const settled = await Promise.allSettled(
-      targetLeagues.map(async (lg) => {
-        const resp = await fetch(
-          `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.code}/scoreboard${queryStr}`,
-          { signal: AbortSignal.timeout(5000) },
-        );
-        if (!resp.ok) return [];
-        const data = (await resp.json()) as { events?: EspnEvent[] };
-        const events = data.events || [];
-        return events.map((ev) => {
-          const comp = ev.competitions?.[0];
-          const competitors = comp?.competitors || [];
-          const home = competitors.find((c) => c.homeAway === 'home') || competitors[0];
-          const away = competitors.find((c) => c.homeAway === 'away') || competitors[1];
-          const rawState = comp?.status?.type?.state || 'pre';
-          const state: 'pre' | 'in' | 'post' =
-            rawState === 'in' ? 'in' : rawState === 'post' ? 'post' : 'pre';
-          const broadcasts = (comp?.broadcasts || [])
-            .flatMap((b) => (Array.isArray(b.names) ? b.names : []))
-            .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
-            .slice(0, 4);
-          const matchUrl =
-            ev.links?.find((l) => typeof l.href === 'string' && isSafeHttpUrl(l.href))?.href || '';
-          const quickStats =
-            state === 'in' || state === 'post'
-              ? extractQuickMatchStats(home?.statistics, away?.statistics)
-              : undefined;
-          return {
-            id: `${lg.code}_${ev.id || ev.date}`,
-            leagueCode: lg.code,
-            leagueName: lg.name,
-            homeTeam: home?.team?.displayName || home?.team?.shortDisplayName || 'Home',
-            homeLogo: readCompetitorLogo(home),
-            homeScore: readCompetitorScore(home),
-            awayTeam: away?.team?.displayName || away?.team?.shortDisplayName || 'Away',
-            awayLogo: readCompetitorLogo(away),
-            awayScore: readCompetitorScore(away),
-            kickoffAt: ev.date || '',
-            state,
-            statusDetail:
-              comp?.status?.type?.shortDetail || comp?.status?.type?.detail || 'Scheduled',
-            venue: comp?.venue?.fullName || '',
-            broadcasts,
-            matchUrl,
-            ...(quickStats ? { stats: quickStats } : {}),
-          };
-        });
-      }),
-    );
-
-    const stateOrder: Record<'in' | 'pre' | 'post', number> = { in: 0, pre: 1, post: 2 };
-    const matches = settled
-      .flatMap((s) => (s.status === 'fulfilled' ? s.value : []))
-      .sort((a, b) => {
-        if (stateOrder[a.state] !== stateOrder[b.state]) {
-          return stateOrder[a.state] - stateOrder[b.state];
-        }
-        return Date.parse(a.kickoffAt) - Date.parse(b.kickoffAt);
-      });
-
-    // Fallback: if any live (in-progress) matches lack scoreboard stats, pull ESPN summary in parallel (cap 6)
-    const liveNeedingStats = matches
-      .filter((m) => m.state === 'in' && !m.stats)
-      .slice(0, 6);
-    if (liveNeedingStats.length > 0) {
-      await Promise.allSettled(
-        liveNeedingStats.map(async (m) => {
-          const parts = m.id.split('_');
-          const evId = parts[parts.length - 1] || '';
-          if (!/^\d+$/.test(evId)) return;
-          const sr = await fetch(
-            `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(m.leagueCode)}/summary?event=${encodeURIComponent(evId)}`,
-            { signal: AbortSignal.timeout(3500) },
+  let inFlight = scoreboardInFlight.get(cacheKey);
+  if (!inFlight) {
+    inFlight = (async () => {
+      let sawRateLimit = false;
+      let anyNonOk = false;
+      const queryStr = dateParam ? `?dates=${encodeURIComponent(dateParam)}` : '';
+      const settled = await Promise.allSettled(
+        targetLeagues.map(async (lg) => {
+          const resp = await fetch(
+            `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.code}/scoreboard${queryStr}`,
+            { signal: AbortSignal.timeout(5000) },
           );
-          if (!sr.ok) return;
-          const sj = (await sr.json()) as {
-            boxscore?: { teams?: Array<{ homeAway?: string; statistics?: EspnCompetitorStat[] }> };
-          };
-          const teams = sj.boxscore?.teams || [];
-          const h = teams.find((t) => t.homeAway === 'home') || teams[0];
-          const a = teams.find((t) => t.homeAway === 'away') || teams[1];
-          const qs = extractQuickMatchStats(h?.statistics, a?.statistics);
-          if (qs) m.stats = qs;
-        }),
-      );
-    }
-
-    let nextAvailableDate = '';
-    if (matches.length === 0 && dateParam) {
-      const targetIso = `${dateParam.slice(0, 4)}-${dateParam.slice(4, 6)}-${dateParam.slice(6, 8)}`;
-      const calendarDates: string[] = [];
-      await Promise.allSettled(
-        targetLeagues.slice(0, 5).map(async (lg) => {
-          const r = await fetch(
-            `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.code}/scoreboard`,
-            { signal: AbortSignal.timeout(4000) },
-          );
-          if (!r.ok) return;
-          const json = (await r.json()) as { leagues?: Array<{ calendar?: unknown[] }> };
-          const cal = json.leagues?.[0]?.calendar || [];
-          for (const entry of cal) {
-            if (typeof entry === 'string' && /^\d{4}-\d{2}-\d{2}/.test(entry)) {
-              const d = entry.slice(0, 10);
-              if (d > targetIso) calendarDates.push(d);
-            }
+          if (resp.status === 429) {
+            sawRateLimit = true;
+            throw new Error(`HTTP 429 from ${lg.code}`);
           }
+          if (!resp.ok) {
+            anyNonOk = true;
+            return [];
+          }
+          const data = (await resp.json()) as { events?: EspnEvent[] };
+          const events = data.events || [];
+          return events.map((ev) => {
+            const comp = ev.competitions?.[0];
+            const competitors = comp?.competitors || [];
+            const home = competitors.find((c) => c.homeAway === 'home') || competitors[0];
+            const away = competitors.find((c) => c.homeAway === 'away') || competitors[1];
+            const rawState = comp?.status?.type?.state || 'pre';
+            const state: 'pre' | 'in' | 'post' =
+              rawState === 'in' ? 'in' : rawState === 'post' ? 'post' : 'pre';
+            const broadcasts = (comp?.broadcasts || [])
+              .flatMap((b) => (Array.isArray(b.names) ? b.names : []))
+              .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+              .slice(0, 4);
+            const matchUrl =
+              ev.links?.find((l) => typeof l.href === 'string' && isSafeHttpUrl(l.href))?.href || '';
+            const quickStats =
+              state === 'in' || state === 'post'
+                ? extractQuickMatchStats(home?.statistics, away?.statistics)
+                : undefined;
+            return {
+              id: `${lg.code}_${ev.id || ev.date}`,
+              leagueCode: lg.code,
+              leagueName: lg.name,
+              homeTeam: home?.team?.displayName || home?.team?.shortDisplayName || 'Home',
+              homeLogo: readCompetitorLogo(home),
+              homeScore: readCompetitorScore(home),
+              awayTeam: away?.team?.displayName || away?.team?.shortDisplayName || 'Away',
+              awayLogo: readCompetitorLogo(away),
+              awayScore: readCompetitorScore(away),
+              kickoffAt: ev.date || '',
+              state,
+              statusDetail:
+                comp?.status?.type?.shortDetail || comp?.status?.type?.detail || 'Scheduled',
+              venue: comp?.venue?.fullName || '',
+              broadcasts,
+              matchUrl,
+              ...(quickStats ? { stats: quickStats } : {}),
+            };
+          });
         }),
       );
-      if (calendarDates.length > 0) {
-        calendarDates.sort();
-        nextAvailableDate = calendarDates[0].replace(/-/g, '');
-      }
-    }
 
-    const allRejected =
-      settled.length > 0 && settled.every((s) => s.status === 'rejected');
-    if (allRejected) {
-      const firstErr = (settled[0] as PromiseRejectedResult).reason;
-      const message =
-        firstErr instanceof Error && firstErr.message
-          ? firstErr.message
-          : 'All upstream live score requests failed.';
-      console.error('[LiveScores] All upstream fetches rejected:', firstErr);
-      res.status(502).json({ error: `Unable to load live scores: ${message}` });
+      const stateOrder: Record<'in' | 'pre' | 'post', number> = { in: 0, pre: 1, post: 2 };
+      const matches = settled
+        .flatMap((s) => (s.status === 'fulfilled' ? s.value : []))
+        .sort((a, b) => {
+          if (stateOrder[a.state] !== stateOrder[b.state]) {
+            return stateOrder[a.state] - stateOrder[b.state];
+          }
+          return Date.parse(a.kickoffAt) - Date.parse(b.kickoffAt);
+        });
+
+      const allRejected = settled.length > 0 && settled.every((s) => s.status === 'rejected');
+      if (allRejected || (matches.length === 0 && (sawRateLimit || anyNonOk))) {
+        if (cached?.data) {
+          return { status: 200, payload: cached.data };
+        }
+        if (sawRateLimit) {
+          return {
+            status: 429,
+            retryAfterSec: 30,
+            error: 'Live scores are temporarily rate-limited. Please wait a moment.',
+          };
+        }
+        if (allRejected) {
+          const firstErr = (settled[0] as PromiseRejectedResult).reason;
+          const message =
+            firstErr instanceof Error && firstErr.message
+              ? firstErr.message
+              : 'All upstream live score requests failed.';
+          console.error('[LiveScores] All upstream fetches rejected:', firstErr);
+          return { status: 502, error: `Unable to load live scores: ${message}` };
+        }
+      }
+
+      // Fallback: if any live (in-progress) matches lack possession, fouls, or corners, pull ESPN summary in parallel (cap 6)
+      const liveNeedingStats = matches
+        .filter(
+          (m) =>
+            m.state === 'in' &&
+            (!m.stats || !m.stats.possession || !m.stats.fouls || !m.stats.corners),
+        )
+        .slice(0, 6);
+      if (liveNeedingStats.length > 0) {
+        await Promise.allSettled(
+          liveNeedingStats.map(async (m) => {
+            const parts = m.id.split('_');
+            const evId = parts[parts.length - 1] || '';
+            if (!/^\d+$/.test(evId)) return;
+            const sr = await fetch(
+              `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(m.leagueCode)}/summary?event=${encodeURIComponent(evId)}`,
+              { signal: AbortSignal.timeout(3500) },
+            );
+            if (!sr.ok) return;
+            const sj = (await sr.json()) as {
+              boxscore?: { teams?: Array<{ homeAway?: string; statistics?: EspnCompetitorStat[] }> };
+            };
+            const teams = sj.boxscore?.teams || [];
+            const h = teams.find((t) => t.homeAway === 'home') || teams[0];
+            const a = teams.find((t) => t.homeAway === 'away') || teams[1];
+            const qs = extractQuickMatchStats(h?.statistics, a?.statistics);
+            if (qs) {
+              m.stats = { ...(m.stats || {}), ...qs };
+            }
+          }),
+        );
+      }
+
+      let nextAvailableDate = '';
+      if (matches.length === 0 && dateParam && !sawRateLimit) {
+        const targetIso = `${dateParam.slice(0, 4)}-${dateParam.slice(4, 6)}-${dateParam.slice(6, 8)}`;
+        const calendarDates: string[] = [];
+        await Promise.allSettled(
+          targetLeagues.slice(0, 5).map(async (lg) => {
+            const r = await fetch(
+              `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.code}/scoreboard`,
+              { signal: AbortSignal.timeout(4000) },
+            );
+            if (!r.ok) return;
+            const json = (await r.json()) as { leagues?: Array<{ calendar?: unknown[] }> };
+            const cal = json.leagues?.[0]?.calendar || [];
+            for (const entry of cal) {
+              if (typeof entry === 'string' && /^\d{4}-\d{2}-\d{2}/.test(entry)) {
+                const d = entry.slice(0, 10);
+                if (d > targetIso) calendarDates.push(d);
+              }
+            }
+          }),
+        );
+        if (calendarDates.length > 0) {
+          calendarDates.sort();
+          nextAvailableDate = calendarDates[0].replace(/-/g, '');
+        }
+      }
+
+      const payload: ScoreboardPayload = {
+        matches,
+        updatedAt: new Date().toISOString(),
+        leagues: SCOREBOARD_LEAGUES,
+        requestedDate: dateParam,
+        nextAvailableDate,
+      };
+      setScoreboardCacheEntry(cacheKey, payload);
+      return { status: 200, payload };
+    })().finally(() => {
+      scoreboardInFlight.delete(cacheKey);
+    });
+    scoreboardInFlight.set(cacheKey, inFlight);
+  }
+
+  try {
+    const result = await inFlight;
+    if (result.status === 200 && result.payload) {
+      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      res.json(result.payload);
       return;
     }
-
-    const payload = {
-      matches,
-      updatedAt: new Date().toISOString(),
-      leagues: SCOREBOARD_LEAGUES,
-      requestedDate: dateParam,
-      nextAvailableDate,
-    };
-    scoreboardCache.set(cacheKey, { at: Date.now(), data: payload });
-    res.json(payload);
+    if (cached?.data) {
+      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+      res.json(cached.data);
+      return;
+    }
+    if (result.status === 429) {
+      res.setHeader('Retry-After', String(result.retryAfterSec ?? 30));
+    }
+    res.status(result.status).json({ error: result.error || 'Unable to load live scores right now.' });
   } catch (err) {
+    if (cached?.data) {
+      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+      res.json(cached.data);
+      return;
+    }
     console.error('[LiveScores] Server error:', err);
     const message = err instanceof Error && err.message ? err.message : 'Unexpected server error.';
     res.status(502).json({ error: `Unable to load live scores: ${message}` });
@@ -1055,7 +1156,16 @@ const FEATURED_COMPETITIONS: Array<{
   { code: 'uefa.champions', name: 'Champions League', maxItems: 4, prefix: 'cl' },
 ];
 
-let featuredCache: { at: number; data: unknown } | null = null;
+const HOME_EXTRA_COMPETITIONS: Array<{
+  code: string;
+  name: string;
+  maxItems: number;
+  prefix: string;
+}> = [
+  { code: 'gha.1', name: 'Ghana Premier League', maxItems: 6, prefix: 'gh' },
+];
+
+let featuredCache: { at: number; ttlMs: number; data: unknown } | null = null;
 
 function sanitizeShortCode(raw: string | undefined, fallbackName: string): string {
   const cleaned = (raw || '')
@@ -1124,7 +1234,7 @@ function extractEspn1x2Odds(
 }
 
 app.get('/api/featured-fixtures', async (_req: Request, res: Response) => {
-  if (featuredCache && Date.now() - featuredCache.at < 5 * 60 * 1000) {
+  if (featuredCache && Date.now() - featuredCache.at < featuredCache.ttlMs) {
     res.json(featuredCache.data);
     return;
   }
@@ -1133,15 +1243,28 @@ app.get('/api/featured-fixtures', async (_req: Request, res: Response) => {
     const todayIso = new Date().toISOString().slice(0, 10);
     const nowMs = Date.now() - 2 * 60 * 60 * 1000;
 
+    const allHomeComps: Array<{
+      code: string;
+      name: string;
+      maxItems: number;
+      prefix: string;
+      isCore: boolean;
+    }> = [
+      ...FEATURED_COMPETITIONS.map((c) => ({ ...c, isCore: true })),
+      ...HOME_EXTRA_COMPETITIONS.map((c) => ({ ...c, isCore: false })),
+    ];
+
     const results = await Promise.allSettled(
-      FEATURED_COMPETITIONS.map(async (comp) => {
+      allHomeComps.map(async (comp) => {
         const baseResp = await fetch(
           `https://site.api.espn.com/apis/site/v2/sports/soccer/${comp.code}/scoreboard`,
           { signal: AbortSignal.timeout(5500) },
         );
         if (!baseResp.ok) {
           return {
+            isCore: comp.isCore,
             fixtures: [] as Array<Record<string, unknown>>,
+            categoryMatches: [] as Array<Record<string, unknown>>,
             meta: { code: comp.code, name: comp.name, logo: '', totalUpcoming: 0 },
           };
         }
@@ -1206,6 +1329,7 @@ app.get('/api/featured-fixtures', async (_req: Request, res: Response) => {
           .filter((ev) => {
             const ts = Date.parse(ev.date || '');
             const st = ev.competitions?.[0]?.status?.type?.state;
+            if (st === 'in') return true;
             return Number.isFinite(ts) && ts >= nowMs && st !== 'post';
           })
           .sort((a, b) => Date.parse(a.date || '') - Date.parse(b.date || ''));
@@ -1233,11 +1357,14 @@ app.get('/api/featured-fixtures', async (_req: Request, res: Response) => {
           const homeLogo = readCompetitorLogo(home);
           const awayLogo = readCompetitorLogo(away);
           const odds1x2 = extractEspn1x2Odds(c?.odds);
+          const statusDetail =
+            c?.status?.type?.shortDetail || c?.status?.type?.detail || '';
           const fixtureObj: Record<string, unknown> = {
             id: `${comp.prefix}_${safeEvId || `${Date.parse(kickoffAt)}`}`.slice(0, 64),
             matchday: 1,
             competition: comp.name,
             leagueCode: comp.code,
+            leagueName: comp.name,
             ...(leagueLogo ? { leagueLogo } : {}),
             homeTeam: homeTeam.length >= 2 ? homeTeam : 'Home FC',
             homeShort: sanitizeShortCode(home?.team?.abbreviation, homeTeam),
@@ -1252,6 +1379,7 @@ app.get('/api/featured-fixtures', async (_req: Request, res: Response) => {
             stadium: stadium.length >= 2 ? stadium : comp.name,
             kickoffAt,
             status,
+            ...(statusDetail ? { statusDetail } : {}),
             ...(odds1x2 ? { odds1x2 } : {}),
           };
           if (status === 'live') {
@@ -1264,7 +1392,9 @@ app.get('/api/featured-fixtures', async (_req: Request, res: Response) => {
         });
 
         return {
-          fixtures: mapped,
+          isCore: comp.isCore,
+          fixtures: comp.isCore ? mapped : [],
+          categoryMatches: mapped,
           meta: {
             code: comp.code,
             name: comp.name,
@@ -1278,17 +1408,23 @@ app.get('/api/featured-fixtures', async (_req: Request, res: Response) => {
     const fulfilled = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
 
     const fixtures = fulfilled
+      .filter((r) => r.isCore)
       .flatMap((r) => r.fixtures)
       .sort((a, b) => Date.parse(String(a.kickoffAt)) - Date.parse(String(b.kickoffAt)));
+    const categoryMatches = fulfilled
+      .flatMap((r) => r.categoryMatches)
+      .sort((a, b) => Date.parse(String(a.kickoffAt)) - Date.parse(String(b.kickoffAt)));
     const leagueMeta = fulfilled.map((r) => r.meta);
+    const hasAnyLive = categoryMatches.some((m) => m.status === 'live');
 
     const payload = {
       fixtures,
+      categoryMatches,
       leagueMeta,
-      hasRealOdds: fixtures.some((f) => Boolean(f.odds1x2)),
+      hasRealOdds: categoryMatches.some((f) => Boolean(f.odds1x2)),
       updatedAt: new Date().toISOString(),
     };
-    featuredCache = { at: Date.now(), data: payload };
+    featuredCache = { at: Date.now(), ttlMs: hasAnyLive ? 60 * 1000 : 5 * 60 * 1000, data: payload };
     res.json(payload);
   } catch (err) {
     console.error('[FeaturedFixtures] Error:', err);
@@ -1394,7 +1530,8 @@ app.get('/api/standings', async (req: Request, res: Response) => {
 });
 
 // ---- Match Details, Lineups, Key Events & Stats (ESPN summary, cached 2 min) ----
-const matchDetailsCache = new Map<string, { at: number; data: unknown }>();
+const matchDetailsCache = new Map<string, { at: number; ttlMs: number; data: unknown }>();
+const matchDetailsInFlight = new Map<string, Promise<unknown>>();
 
 app.get('/api/match-details/:league/:eventId', async (req: Request, res: Response) => {
   const league = String(req.params.league || '').trim();
@@ -1406,22 +1543,32 @@ app.get('/api/match-details/:league/:eventId', async (req: Request, res: Respons
 
   const cacheKey = `${league}:${eventId}`;
   const cached = matchDetailsCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < 2 * 60 * 1000) {
+  if (cached && Date.now() - cached.at < cached.ttlMs) {
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json(cached.data);
     return;
   }
 
   try {
-    const resp = await fetch(
-      `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(league)}/summary?event=${encodeURIComponent(eventId)}`,
-      { signal: AbortSignal.timeout(6500) },
-    );
-    if (!resp.ok) {
-      res.status(502).json({ error: 'Match details are not available yet.' });
-      return;
+    let promise = matchDetailsInFlight.get(cacheKey);
+    if (!promise) {
+      promise = (async () => {
+        const resp = await fetch(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(league)}/summary?event=${encodeURIComponent(eventId)}`,
+          { signal: AbortSignal.timeout(6500) },
+        );
+        if (!resp.ok) {
+          throw new Error(resp.status === 429 ? 'HTTP_429' : 'NOT_AVAILABLE');
+        }
+        return resp.json();
+      })().finally(() => {
+        matchDetailsInFlight.delete(cacheKey);
+      });
+      matchDetailsInFlight.set(cacheKey, promise);
     }
 
-    const data = (await resp.json()) as {
+    const rawData = await promise;
+    const data = rawData as {
       header?: {
         links?: Array<{ href?: string }>;
         competitions?: Array<{
@@ -1591,9 +1738,29 @@ app.get('/api/match-details/:league/:eventId', async (req: Request, res: Respons
       matchUrl,
     };
 
-    matchDetailsCache.set(cacheKey, { at: Date.now(), data: payload });
+    const ttlMs = state === 'in' ? 60 * 1000 : 3 * 60 * 1000;
+    matchDetailsCache.set(cacheKey, { at: Date.now(), ttlMs, data: payload });
+    if (matchDetailsCache.size > 80) {
+      const oldest = matchDetailsCache.keys().next().value;
+      if (oldest !== undefined) matchDetailsCache.delete(oldest);
+    }
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json(payload);
   } catch (err) {
+    if (cached?.data) {
+      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+      res.json(cached.data);
+      return;
+    }
+    if (err instanceof Error && err.message === 'HTTP_429') {
+      res.setHeader('Retry-After', '20');
+      res.status(429).json({ error: 'Match stats are temporarily rate-limited. Please wait a moment.' });
+      return;
+    }
+    if (err instanceof Error && err.message === 'NOT_AVAILABLE') {
+      res.status(502).json({ error: 'Match details are not available yet.' });
+      return;
+    }
     console.error('[MatchDetails] Error:', err);
     const detail = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
     res.status(502).json({ error: detail ? `Unable to load match details: ${detail}` : 'Unable to load match details right now.' });
@@ -2599,15 +2766,6 @@ async function fetchVerifiedTeamStats(
   } catch {
     return null;
   }
-}
-
-function summarizeVerifiedStats(stats: VerifiedTeamStats): string {
-  const rankNote = stats.standingRank ? ` (#${stats.standingRank}, ${stats.standingRecord || ''})` : '';
-  const matchList = stats.recentMatches
-    .slice(0, 6)
-    .map((m) => `${m.date} ${m.outcome} ${m.score} ${m.isHome ? 'vs' : '@'} ${m.opponent}`)
-    .join('; ');
-  return `${stats.team.name} [${stats.team.leagueName}${rankNote}] — Form: ${stats.recentForm} (${stats.wins}W-${stats.draws}D-${stats.losses}L), GF ${stats.goalsScored} (${stats.avgGoalsFor}/g), GA ${stats.goalsConceded} (${stats.avgGoalsAgainst}/g), Clean sheets: ${stats.cleanSheets}, Attack ${stats.attackRating}/100, Defense ${stats.defenseRating}/100. Recent: ${matchList}.`;
 }
 
 // ---- Free Daily AI Pick of the Day (1 Gemini call cached per UTC day) ----

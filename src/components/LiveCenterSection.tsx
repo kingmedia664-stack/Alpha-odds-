@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   Calendar,
   ExternalLink,
   Loader2,
@@ -14,6 +15,7 @@ import {
 import { ClubShield } from './ClubShield';
 import { LiveStreamModal } from './LiveStreamModal';
 import { MatchDetailsModal } from './MatchDetailsModal';
+import { MatchStatsComparisonTab } from './MatchStatsComparisonTab';
 import { findMatchingStream, getProviderLabel, isValidHttpsUrl } from '../lib/streamPlayer';
 import type {
   LiveMatch,
@@ -28,9 +30,10 @@ interface LiveCenterSectionProps {
   onPredictScore: (homeTeam: string, awayTeam: string) => void;
   onViewHistory: (homeTeam: string, awayTeam: string) => void;
   requestedTab?: {
-    tab: 'scores' | 'standings' | 'teams' | 'videos';
+    tab: 'scores' | 'stats' | 'standings' | 'teams' | 'videos';
     leagueCode?: string;
     dayOffset?: number;
+    liveOnly?: boolean;
     nonce: number;
   } | null;
   onLiveCountChange?: (count: number) => void;
@@ -190,6 +193,169 @@ function loadFollowedTeams(): TeamDirectoryEntry[] {
   }
 }
 
+const LIVE_SCORES_FRESH_MS = 45_000;
+const LIVE_SCORES_STORAGE_KEY = 'ao_live_scores_cache_v1';
+const LIVE_SCORES_MAX_CACHE_ENTRIES = 6;
+
+interface LiveScoresCachePayload {
+  matches: LiveMatch[];
+  leagues: Array<{ code: string; name: string }>;
+  updatedAt: string;
+  nextAvailableDate: string;
+  cachedAt: number;
+}
+
+type LiveScoresFetchResult =
+  | { kind: 'ok'; payload: LiveScoresCachePayload }
+  | { kind: 'rate_limited'; retryAfterMs?: number }
+  | { kind: 'error'; message: string };
+
+const liveScoresMemoryCache = new Map<string, LiveScoresCachePayload>();
+const inFlightScoreRequests = new Map<string, Promise<LiveScoresFetchResult>>();
+let liveScoresStorageLoaded = false;
+
+function hydrateLiveScoresCacheFromStorage() {
+  if (liveScoresStorageLoaded || typeof window === 'undefined') return;
+  liveScoresStorageLoaded = true;
+  try {
+    const raw = window.localStorage.getItem(LIVE_SCORES_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, LiveScoresCachePayload>;
+    if (!parsed || typeof parsed !== 'object') return;
+    const maxAgeMs = 12 * 60 * 60 * 1000;
+    const now = Date.now();
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (
+        entry &&
+        typeof entry === 'object' &&
+        Array.isArray(entry.matches) &&
+        typeof entry.cachedAt === 'number' &&
+        now - entry.cachedAt < maxAgeMs
+      ) {
+        liveScoresMemoryCache.set(key, entry);
+      }
+    }
+  } catch {
+    // Ignore storage read/parse errors
+  }
+}
+
+function readLiveScoresCache(queryKey: string): LiveScoresCachePayload | undefined {
+  hydrateLiveScoresCacheFromStorage();
+  return liveScoresMemoryCache.get(queryKey);
+}
+
+function writeLiveScoresCache(queryKey: string, payload: LiveScoresCachePayload) {
+  hydrateLiveScoresCacheFromStorage();
+  liveScoresMemoryCache.delete(queryKey);
+  liveScoresMemoryCache.set(queryKey, payload);
+  while (liveScoresMemoryCache.size > LIVE_SCORES_MAX_CACHE_ENTRIES) {
+    const oldest = liveScoresMemoryCache.keys().next().value;
+    if (oldest === undefined) break;
+    liveScoresMemoryCache.delete(oldest);
+  }
+  if (typeof window === 'undefined') return;
+  try {
+    const toStore: Record<string, LiveScoresCachePayload> = {};
+    for (const [k, v] of liveScoresMemoryCache.entries()) {
+      toStore[k] = v;
+    }
+    window.localStorage.setItem(LIVE_SCORES_STORAGE_KEY, JSON.stringify(toStore));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function parseRetryAfterMs(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number.parseInt(trimmed, 10);
+    if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const diff = dateMs - Date.now();
+    if (diff > 0) return diff;
+  }
+  return undefined;
+}
+
+function fetchLiveScoresDeduplicated(
+  queryKey: string,
+  dateStr: string,
+  leagueFilter: string,
+): Promise<LiveScoresFetchResult> {
+  const existing = inFlightScoreRequests.get(queryKey);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<LiveScoresFetchResult> => {
+    try {
+      const resp = await fetch(
+        `/api/live-scores?date=${encodeURIComponent(dateStr)}&league=${encodeURIComponent(leagueFilter)}`,
+      );
+      if (resp.status === 429) {
+        return {
+          kind: 'rate_limited',
+          retryAfterMs: parseRetryAfterMs(resp.headers.get('retry-after')),
+        };
+      }
+      const contentType = resp.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      if (!resp.ok) {
+        let detail = `HTTP ${resp.status}${resp.statusText ? ` ${resp.statusText}` : ''}`;
+        if (isJson) {
+          try {
+            const errBody = (await resp.json()) as { error?: string };
+            if (errBody?.error) detail = `${errBody.error} (HTTP ${resp.status})`;
+          } catch {
+            // Keep HTTP status detail
+          }
+        }
+        return { kind: 'error', message: `Live scores API error: ${detail}` };
+      }
+      if (!isJson) {
+        return {
+          kind: 'error',
+          message:
+            'Live scores API returned HTML instead of JSON. Check that /api/live-scores redirects to Netlify Functions (netlify.toml) or that the backend server is running.',
+        };
+      }
+      const data = (await resp.json()) as {
+        matches?: LiveMatch[];
+        leagues?: Array<{ code: string; name: string }>;
+        updatedAt?: string;
+        nextAvailableDate?: string;
+        error?: string;
+      };
+      if (data.error) {
+        return { kind: 'error', message: data.error };
+      }
+      return {
+        kind: 'ok',
+        payload: {
+          matches: Array.isArray(data.matches) ? data.matches : [],
+          leagues: Array.isArray(data.leagues) ? data.leagues : [],
+          updatedAt: data.updatedAt || new Date().toISOString(),
+          nextAvailableDate: data.nextAvailableDate || '',
+          cachedAt: Date.now(),
+        },
+      };
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not load live scores right now. Please refresh.';
+      return { kind: 'error', message };
+    }
+  })().finally(() => {
+    inFlightScoreRequests.delete(queryKey);
+  });
+
+  inFlightScoreRequests.set(queryKey, promise);
+  return promise;
+}
+
 export function LiveCenterSection({
   onPredictScore,
   onViewHistory,
@@ -202,7 +368,7 @@ export function LiveCenterSection({
   liveStreams = [],
   isAdmin = false,
 }: LiveCenterSectionProps) {
-  const [activeTab, setActiveTab] = useState<'scores' | 'standings' | 'teams' | 'videos'>('scores');
+  const [activeTab, setActiveTab] = useState<'scores' | 'stats' | 'standings' | 'teams' | 'videos'>('scores');
   const [selectedMatch, setSelectedMatch] = useState<{ leagueCode: string; eventId: string } | null>(null);
   const [activeStream, setActiveStream] = useState<{ stream: LiveStream; match?: LiveMatch } | null>(null);
 
@@ -211,9 +377,14 @@ export function LiveCenterSection({
     setActiveTab(requestedTab.tab);
     if (requestedTab.leagueCode) {
       setLeagueFilter(requestedTab.leagueCode);
-      setLiveOnly(false);
       setFollowingOnly(false);
       setScoreSearch('');
+    }
+    if (typeof requestedTab.liveOnly === 'boolean') {
+      setLiveOnly(requestedTab.liveOnly);
+      if (requestedTab.liveOnly) setDayOffset(0);
+    } else if (requestedTab.leagueCode) {
+      setLiveOnly(false);
     }
     if (typeof requestedTab.dayOffset === 'number' && Number.isFinite(requestedTab.dayOffset)) {
       const clamped = Math.max(-1, Math.min(3, Math.round(requestedTab.dayOffset)));
@@ -245,6 +416,7 @@ export function LiveCenterSection({
   const [scoresLoading, setScoresLoading] = useState(true);
   const [scoresUpdatedAt, setScoresUpdatedAt] = useState('');
   const [scoresError, setScoresError] = useState('');
+  const [scoresNotice, setScoresNotice] = useState('');
   const [nextAvailableDate, setNextAvailableDate] = useState('');
   const [goalFlashes, setGoalFlashes] = useState<
     Record<string, { side: 'home' | 'away' | 'both'; nonce: number }>
@@ -252,10 +424,26 @@ export function LiveCenterSection({
   const prevScoresRef = useRef<Map<string, { home: number; away: number; state: LiveMatch['state'] }>>(new Map());
   const prevQueryKeyRef = useRef<string>('');
   const flashTimersRef = useRef<Map<string, number>>(new Map());
+  const backoffUntilRef = useRef<number>(0);
+  const rateLimitStrikesRef = useRef<number>(0);
+  const retryTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const latestQueryKeyRef = useRef<string>('');
+  const matchesLengthRef = useRef<number>(0);
 
   useEffect(() => {
+    matchesLengthRef.current = matches.length;
+  }, [matches.length]);
+
+  useEffect(() => {
+    mountedRef.current = true;
     const timers = flashTimersRef.current;
     return () => {
+      mountedRef.current = false;
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
       timers.forEach((t) => window.clearTimeout(t));
       timers.clear();
     };
@@ -300,48 +488,21 @@ export function LiveCenterSection({
   const [activeVideo, setActiveVideo] = useState<MatchVideo | null>(null);
 
   const loadLiveScores = useCallback(
-    async (silent = false) => {
-      if (!silent) setScoresLoading(true);
-      setScoresError('');
+    async (silent = false, force = false) => {
       const dateStr = toEspnDate(dayOffset);
-      try {
-        const resp = await fetch(
-          `/api/live-scores?date=${encodeURIComponent(dateStr)}&league=${encodeURIComponent(leagueFilter)}`,
-        );
-        const contentType = resp.headers.get('content-type') || '';
-        const isJson = contentType.includes('application/json');
-        if (!resp.ok) {
-          let detail = `HTTP ${resp.status}${resp.statusText ? ` ${resp.statusText}` : ''}`;
-          if (isJson) {
-            try {
-              const errBody = (await resp.json()) as { error?: string };
-              if (errBody?.error) detail = `${errBody.error} (HTTP ${resp.status})`;
-            } catch {
-              // Keep HTTP status detail
-            }
-          }
-          throw new Error(`Live scores API error: ${detail}`);
-        }
-        if (!isJson) {
-          throw new Error(
-            'Live scores API returned HTML instead of JSON. Deploy the Node backend (server.ts) on a host that runs /api/* routes — static-only hosting like Netlify cannot run server.ts.',
-          );
-        }
-        const data = (await resp.json()) as {
-          matches?: LiveMatch[];
-          leagues?: Array<{ code: string; name: string }>;
-          updatedAt?: string;
-          nextAvailableDate?: string;
-          error?: string;
-        };
-        if (data.error) {
-          throw new Error(data.error);
-        }
-        const nextList = data.matches || [];
-        const queryKey = `${dateStr}:${leagueFilter}`;
+      const queryKey = `${dateStr}:${leagueFilter}`;
+      latestQueryKeyRef.current = queryKey;
+
+      const cached = readLiveScoresCache(queryKey);
+      const applyPayload = (
+        payload: LiveScoresCachePayload,
+        detectEvents: boolean,
+      ) => {
+        if (!mountedRef.current || latestQueryKeyRef.current !== queryKey) return;
+        const nextList = payload.matches || [];
         const sameQuery = prevQueryKeyRef.current === queryKey;
 
-        if (silent && sameQuery) {
+        if (detectEvents && sameQuery) {
           const detected: Array<{ id: string; side: 'home' | 'away' | 'both' }> = [];
           for (const m of nextList) {
             const prev = prevScoresRef.current.get(m.id);
@@ -408,13 +569,112 @@ export function LiveCenterSection({
         prevQueryKeyRef.current = queryKey;
 
         setMatches(nextList);
-        setNextAvailableDate(data.nextAvailableDate || '');
-        if (Array.isArray(data.leagues) && data.leagues.length > 0) {
-          setLeagues(data.leagues);
+        setNextAvailableDate(payload.nextAvailableDate || '');
+        if (Array.isArray(payload.leagues) && payload.leagues.length > 0) {
+          setLeagues(payload.leagues);
         }
-        if (data.updatedAt) setScoresUpdatedAt(data.updatedAt);
+        if (payload.updatedAt) setScoresUpdatedAt(payload.updatedAt);
+      };
+
+      // Serve fresh cache without firing another network request (prevents StrictMode/filter bursts)
+      if (!force && cached && Date.now() - cached.cachedAt < LIVE_SCORES_FRESH_MS) {
+        applyPayload(cached, false);
+        setScoresError('');
+        setScoresNotice('');
+        if (!silent) setScoresLoading(false);
+        return;
+      }
+
+      // If currently in a rate-limit cooldown window, serve cache and avoid worsening 429s
+      const remainingCooldownMs = backoffUntilRef.current - Date.now();
+      if (remainingCooldownMs > 0) {
+        const secs = Math.max(1, Math.ceil(remainingCooldownMs / 1000));
+        if (cached) {
+          applyPayload(cached, false);
+        }
+        setScoresError('');
+        setScoresNotice(
+          cached || matchesLengthRef.current > 0
+            ? `Live refresh paused briefly (${secs}s) — showing latest scores.`
+            : `Live scores are busy — retrying in ${secs}s.`,
+        );
+        if (!silent) setScoresLoading(false);
+        return;
+      }
+
+      // Show stale cache immediately while refreshing so users never see a blank screen on slow/429 responses
+      if (!silent && cached) {
+        applyPayload(cached, false);
+        setScoresLoading(false);
+      } else if (!silent) {
+        setScoresLoading(true);
+      }
+      setScoresError('');
+
+      try {
+        const result = await fetchLiveScoresDeduplicated(queryKey, dateStr, leagueFilter);
+        if (!mountedRef.current || latestQueryKeyRef.current !== queryKey) return;
+
+        if (result.kind === 'rate_limited') {
+          const strike = rateLimitStrikesRef.current;
+          rateLimitStrikesRef.current = Math.min(strike + 1, 3);
+          const fallbackMs = Math.min(120_000, 30_000 * 2 ** strike);
+          const retryMs =
+            typeof result.retryAfterMs === 'number' && Number.isFinite(result.retryAfterMs)
+              ? Math.min(120_000, Math.max(10_000, result.retryAfterMs))
+              : fallbackMs;
+          backoffUntilRef.current = Date.now() + retryMs;
+          const retrySec = Math.ceil(retryMs / 1000);
+          const hasFallback = Boolean(cached) || (prevQueryKeyRef.current === queryKey && matchesLengthRef.current > 0);
+          if (cached) {
+            applyPayload(cached, false);
+          }
+          setScoresError('');
+          setScoresNotice(
+            hasFallback
+              ? `Live refresh paused briefly (${retrySec}s) — showing latest scores.`
+              : `Live scores are temporarily rate-limited. Retrying in ${retrySec}s.`,
+          );
+          if (!hasFallback) {
+            if (retryTimerRef.current !== null) {
+              window.clearTimeout(retryTimerRef.current);
+            }
+            retryTimerRef.current = window.setTimeout(() => {
+              retryTimerRef.current = null;
+              if (mountedRef.current && latestQueryKeyRef.current === queryKey) {
+                void loadLiveScores(true, false);
+              }
+            }, retryMs + 500);
+          }
+          return;
+        }
+
+        if (result.kind === 'error') {
+          if (cached) {
+            applyPayload(cached, false);
+            setScoresNotice('Connection hiccup — showing latest saved scores.');
+            return;
+          }
+          if (!silent) {
+            setScoresError(result.message);
+          }
+          return;
+        }
+
+        // Success
+        rateLimitStrikesRef.current = 0;
+        backoffUntilRef.current = 0;
+        setScoresNotice('');
+        setScoresError('');
+        writeLiveScoresCache(queryKey, result.payload);
+        applyPayload(result.payload, silent);
       } catch (err) {
-        console.error('[LiveScores] Failed to load live scores:', err);
+        if (!mountedRef.current || latestQueryKeyRef.current !== queryKey) return;
+        if (cached) {
+          applyPayload(cached, false);
+          setScoresNotice('Connection hiccup — showing latest saved scores.');
+          return;
+        }
         if (!silent) {
           const message =
             err instanceof Error && err.message
@@ -423,20 +683,21 @@ export function LiveCenterSection({
           setScoresError(message);
         }
       } finally {
-        if (!silent) setScoresLoading(false);
+        if (mountedRef.current && !silent) setScoresLoading(false);
       }
     },
     [dayOffset, leagueFilter],
   );
 
   useEffect(() => {
-    void loadLiveScores(false);
-    // Auto-refresh every 45 seconds so live matches and daily fixtures update automatically
+    void loadLiveScores(false, false);
+    // Auto-refresh ~every 60s (with small jitter) so live matches stay current without burst rate-limits
+    const intervalMs = 60_000 + Math.floor(Math.random() * 5_000);
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void loadLiveScores(true);
+      if (document.visibilityState === 'visible' && Date.now() >= backoffUntilRef.current) {
+        void loadLiveScores(true, false);
       }
-    }, 45_000);
+    }, intervalMs);
     return () => window.clearInterval(timer);
   }, [loadLiveScores]);
 
@@ -724,6 +985,20 @@ export function LiveCenterSection({
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === 'stats'}
+              onClick={() => setActiveTab('stats')}
+              className={`px-3 py-2.5 inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wide border-b-[3px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'stats'
+                  ? 'border-[#E11D48] dark:border-[#FF0046] text-[var(--ao-ink)]'
+                  : 'border-transparent text-[var(--ao-ink-subtle)] hover:text-[var(--ao-ink)]'
+              }`}
+            >
+              <BarChart3 className="w-3 h-3" />
+              Stats
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === 'standings'}
               onClick={() => setActiveTab('standings')}
               className={`px-3 py-2.5 text-xs font-bold uppercase tracking-wide border-b-[3px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -985,7 +1260,7 @@ export function LiveCenterSection({
 
               <button
                 type="button"
-                onClick={() => void loadLiveScores(false)}
+                onClick={() => void loadLiveScores(false, true)}
                 disabled={scoresLoading}
                 className="px-2.5 py-1 min-h-[32px] inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ao-ink-muted)] bg-[var(--ao-band)] rounded-sm hover:text-[var(--ao-ink)] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
               >
@@ -998,6 +1273,11 @@ export function LiveCenterSection({
           {scoresError && (
             <p role="alert" className="text-xs text-red-700 dark:text-red-400 font-medium">
               {scoresError}
+            </p>
+          )}
+          {!scoresError && scoresNotice && (
+            <p role="status" className="text-xs text-amber-700 dark:text-amber-300 font-medium">
+              {scoresNotice}
             </p>
           )}
 
@@ -1152,7 +1432,10 @@ export function LiveCenterSection({
 
                       const hasQuickStats = Boolean(
                         m.stats &&
-                          (m.stats.possession || m.stats.shotsOnTarget || m.stats.fouls),
+                          (m.stats.possession ||
+                            m.stats.shotsOnTarget ||
+                            m.stats.fouls ||
+                            m.stats.corners),
                       );
 
                       return (
@@ -1464,6 +1747,17 @@ export function LiveCenterSection({
                                     </span>
                                   </div>
                                 )}
+
+                                {m.stats.corners && (
+                                  <div className="flex items-center gap-1.5 text-[10px] whitespace-nowrap shrink-0">
+                                    <span className="font-semibold uppercase tracking-wider text-[var(--ao-ink-subtle)]">
+                                      Corners
+                                    </span>
+                                    <span className="font-[family-name:var(--font-mono)] font-semibold text-[var(--ao-ink)] tabular-nums">
+                                      {m.stats.corners.home} – {m.stats.corners.away}
+                                    </span>
+                                  </div>
+                                )}
                               </button>
                             );
                           })()}
@@ -1476,6 +1770,24 @@ export function LiveCenterSection({
             </div>
           )}
         </div>
+      )}
+
+      {activeTab === 'stats' && (
+        <MatchStatsComparisonTab
+          matches={matches}
+          scoresLoading={scoresLoading}
+          dayOffset={dayOffset}
+          onSelectDayOffset={(offset) => {
+            setDayOffset(offset);
+            setLiveOnly(false);
+          }}
+          onOpenMatchDetails={(leagueCode, eventId) =>
+            setSelectedMatch({ leagueCode, eventId })
+          }
+          onPredictScore={onPredictScore}
+          onRefreshScores={() => void loadLiveScores(false, true)}
+          scoresUpdatedAt={scoresUpdatedAt}
+        />
       )}
 
       {activeTab === 'teams' && (

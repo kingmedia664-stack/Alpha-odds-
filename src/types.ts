@@ -53,9 +53,30 @@ export interface FixtureOdds1x2 {
 
 export interface FeaturedLeagueMeta {
   code: string;
-  name: Competition;
+  name: string;
   logo: string;
   totalUpcoming: number;
+}
+
+export interface HomeMatchItem {
+  id: string;
+  leagueCode: string;
+  leagueName: string;
+  leagueLogo?: string;
+  homeTeam: string;
+  homeShort: string;
+  homeColor: string;
+  homeLogo?: string;
+  awayTeam: string;
+  awayShort: string;
+  awayColor: string;
+  awayLogo?: string;
+  kickoffAt: string;
+  status: FixtureStatus;
+  statusDetail?: string;
+  homeScore?: number;
+  awayScore?: number;
+  odds1x2?: FixtureOdds1x2;
 }
 
 export interface Fixture {
@@ -363,6 +384,7 @@ export interface LiveMatchQuickStats {
   possession?: { home: number; away: number };
   shotsOnTarget?: { home: number; away: number };
   fouls?: { home: number; away: number };
+  corners?: { home: number; away: number };
 }
 
 export interface LiveMatch {

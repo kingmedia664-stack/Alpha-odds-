@@ -5,7 +5,7 @@
  */
 export const AFFILIATE_LINKS = {
   sportybet: '#',
-  betway: '#',
+  betway: 'https://www.betway.com.gh/?btag=P120860-PR22903-CM59461-TS2191562',
 } as const;
 
 export type AffiliateKey = keyof typeof AFFILIATE_LINKS;

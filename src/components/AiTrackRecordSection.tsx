@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Loader2, RefreshCw, Share2, Trash2 } from 'lucide-react';
+import { Check, RefreshCw, Share2, Trash2 } from 'lucide-react';
 import { ClubShield } from './ClubShield';
 import { formatKickoff, formatResultLabel } from '../lib/scoring';
 import type { AiTrackRecordItem, DailyAiPick } from '../types';

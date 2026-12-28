@@ -53,7 +53,7 @@ import { Header } from './components/Header';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AlphaOddsGuideVideo } from './components/AlphaOddsGuideVideo';
 import { KickoffHeroSection } from './components/KickoffHeroSection';
-import { FeaturedMatchesSection } from './components/FeaturedMatchesSection';
+import { HomeMatchSections } from './components/HomeMatchSections';
 import { FixtureCard } from './components/FixtureCard';
 import { LeaderboardSection } from './components/LeaderboardSection';
 import { MyPicksSection } from './components/MyPicksSection';
@@ -81,6 +81,7 @@ import {
   type Entitlement,
   type FeaturedLeagueMeta,
   type Fixture,
+  type HomeMatchItem,
   type LeaderboardEntry,
   type LiveStream,
   type LiveStreamStatus,
@@ -106,6 +107,7 @@ function AlphaOddsApp() {
     tab: 'scores' | 'standings' | 'teams' | 'videos';
     leagueCode?: string;
     dayOffset?: number;
+    liveOnly?: boolean;
     nonce: number;
   } | null>(null);
 
@@ -135,6 +137,7 @@ function AlphaOddsApp() {
 
   const [dbFixtures, setDbFixtures] = useState<Fixture[]>([]);
   const [liveFixtures, setLiveFixtures] = useState<Fixture[]>([]);
+  const [categoryMatches, setCategoryMatches] = useState<HomeMatchItem[]>([]);
   const [featuredLeagueMeta, setFeaturedLeagueMeta] = useState<FeaturedLeagueMeta[]>([]);
   const [liveFixturesLoading, setLiveFixturesLoading] = useState(true);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -357,14 +360,47 @@ function AlphaOddsApp() {
     void loadPublicData();
     void fetch('/api/featured-fixtures')
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { fixtures?: Fixture[]; leagueMeta?: FeaturedLeagueMeta[] } | null) => {
-        if (data && Array.isArray(data.fixtures)) {
-          setLiveFixtures(data.fixtures);
-        }
-        if (data && Array.isArray(data.leagueMeta)) {
-          setFeaturedLeagueMeta(data.leagueMeta);
-        }
-      })
+      .then(
+        (
+          data: {
+            fixtures?: Fixture[];
+            categoryMatches?: HomeMatchItem[];
+            leagueMeta?: FeaturedLeagueMeta[];
+          } | null,
+        ) => {
+          if (data && Array.isArray(data.fixtures)) {
+            setLiveFixtures(data.fixtures);
+          }
+          if (data && Array.isArray(data.categoryMatches)) {
+            setCategoryMatches(data.categoryMatches);
+          } else if (data && Array.isArray(data.fixtures)) {
+            setCategoryMatches(
+              data.fixtures.map((f) => ({
+                id: f.id,
+                leagueCode: f.leagueCode || 'eng.1',
+                leagueName: f.competition,
+                leagueLogo: f.leagueLogo,
+                homeTeam: f.homeTeam,
+                homeShort: f.homeShort,
+                homeColor: f.homeColor,
+                homeLogo: f.homeLogo,
+                awayTeam: f.awayTeam,
+                awayShort: f.awayShort,
+                awayColor: f.awayColor,
+                awayLogo: f.awayLogo,
+                kickoffAt: f.kickoffAt,
+                status: f.status,
+                homeScore: f.homeScore,
+                awayScore: f.awayScore,
+                odds1x2: f.odds1x2,
+              })),
+            );
+          }
+          if (data && Array.isArray(data.leagueMeta)) {
+            setFeaturedLeagueMeta(data.leagueMeta);
+          }
+        },
+      )
       .catch(() => {})
       .finally(() => setLiveFixturesLoading(false));
     void fetch('/api/payments/config')
@@ -944,18 +980,18 @@ function AlphaOddsApp() {
           }}
         />
 
-        {/* Featured Matches carousel with top-league chip filters, real 1X2 odds & AI Lab jump */}
-        <FeaturedMatchesSection
-          fixtures={liveFixtures}
+        {/* Category match sections: Live Now, Featured Matches, Premier League, La Liga, Serie A, Bundesliga, Champions League, Ghana Premier League */}
+        <HomeMatchSections
+          matches={categoryMatches}
           leagueMeta={featuredLeagueMeta}
           loading={liveFixturesLoading}
-          onPredictMatch={(home, away) => {
+          onOpenAiLab={(home, away) => {
             setPerformanceLookup({ homeTeam: home, awayTeam: away, nonce: Date.now() });
             document.getElementById('ai-lab')?.scrollIntoView({ behavior: 'smooth' });
           }}
-          onMoreEvents={(leagueCode, firstKickoffAt) => {
+          onSeeAllCategory={({ leagueCode, liveOnly, firstKickoffAt }) => {
             let dayOffset: number | undefined;
-            if (firstKickoffAt) {
+            if (!liveOnly && firstKickoffAt) {
               const targetTs = Date.parse(firstKickoffAt);
               if (Number.isFinite(targetTs)) {
                 const target = new Date(targetTs);
@@ -971,6 +1007,7 @@ function AlphaOddsApp() {
             setRequestedLiveTab({
               tab: 'scores',
               leagueCode,
+              ...(typeof liveOnly === 'boolean' ? { liveOnly } : {}),
               ...(dayOffset !== undefined ? { dayOffset } : {}),
               nonce: Date.now(),
             });
